@@ -44,6 +44,7 @@ Privée (`Authorization: Bearer <clé>`, une clé par appelant) :
 - `POST /v1/bookings/:id/notify` (`template`: `created` | `rescheduled` | `cancelled` | `updated`) : écrit au client après coup, avec les .ics des UID concernés.
 - Un 409 `slot_taken` renvoie `conflict: { plateau, date, fromHour, toHour }`.
 - `PUT|DELETE /v1/blocked-dates/:date`
+- `GET /v1/blocks?from=&to=` et `PUT|DELETE /v1/blocks/:externalId` : créneaux bloqués par le studio, sans client (fermeture, vacances, maintenance, plateaux gardés pour un client). `PUT` remplace le blocage entier : `{ reason, note?, lines: [{ plateauKey | null, date, fromMinute?, toMinute? }] }`, `plateauKey: null` = tout le studio, sans minutes = la journée. Il répond avec `overlaps`, les réservations actives recouvertes (elles restent). Le tunnel du site refuse un créneau bloqué en 409 `slot_taken`, `availability` et le chat le comptent comme occupé ; une réservation saisie par le studio passe.
 - `GET /v1/ical?plateau=` : flux de toutes les réservations actives.
 - `GET|POST /v1/admin/chat-knowledge` : base de connaissances du chat, écrite par `pnpm chat:reindex` quand `BOOKING_API_URL` et `BOOKING_API_KEY` sont posés.
 - `GET /v1/admin/status` · `POST /v1/admin/reconcile` · `POST /v1/admin/jobs/:id/retry`
