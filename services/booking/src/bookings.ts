@@ -7,6 +7,7 @@
 // regarde que les lignes qui bloquent), et les lignes restent lisibles pour
 // retirer leurs événements. Retirer une machine supprime sa ligne, mais son
 // entrée du registre survit jusqu'à ce que l'événement soit retiré.
+import { blockOver, blocksAsOccupancy } from './blocks.ts';
 import { pgCode, type Db, type Queryable } from './db.ts';
 import { googleEventId, sessionTiming, sessionUid } from './event-content.ts';
 import { enqueue } from './queue.ts';
@@ -215,7 +216,13 @@ export async function availability(
     'SELECT date FROM blocked_dates WHERE date BETWEEN $1 AND $2 ORDER BY date',
     [from, to],
   );
-  return { sessions, blockedDates: blocked.map((r) => r.date) };
+  // Un créneau bloqué par le studio se lit comme une occupation : le site le
+  // grise sans en connaître le motif.
+  const blocks = await blocksAsOccupancy(q, plateauKey, from, to);
+  return {
+    sessions: [...sessions, ...blocks],
+    blockedDates: blocked.map((r) => r.date),
+  };
 }
 
 // ─── Mécanique commune ─────────────────────────────────────────────────────
@@ -378,6 +385,27 @@ export async function createWebsiteBooking(
   const primary = resolved[0];
 
   const id = await guarded(db, async (q) => {
+    // Un créneau que le studio a bloqué se refuse comme un créneau pris. Une
+    // demande de devis (brouillon) ne retient aucun créneau : elle passe.
+    if (status === 'pending') {
+      for (const { s, date, arrivalHour } of resolved) {
+        if (!date || arrivalHour == null || !s.hours) continue;
+        const block = await blockOver(q, {
+          plateauKey: s.plateauKey,
+          date,
+          fromMinute: arrivalHour * 60,
+          toMinute: arrivalHour * 60 + Math.round(s.hours * 60),
+        });
+        if (block) {
+          throw slotTaken({
+            plateau: s.plateauKey,
+            date,
+            fromHour: block.from_minute / 60,
+            toHour: block.to_minute / 60,
+          });
+        }
+      }
+    }
     const [row] = await q.query<{ id: string }>(
       `INSERT INTO bookings (reference, status, source, client_name, client_first_name,
          client_last_name, client_email, client_company, client_brand,

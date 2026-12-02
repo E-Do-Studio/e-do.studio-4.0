@@ -3,6 +3,7 @@
 // le module d'origine et ses tests de confidentialité restent inchangés. La
 // projection est la même — date, heure, plateau, durée — et rien d'autre.
 import type { Queryable } from '../db.ts';
+import { PLATEAU_KEYS } from './availability.ts';
 
 interface Filters {
   statuses: string[];
@@ -73,7 +74,36 @@ class BookingsQuery implements PromiseLike<{ data: unknown[] | null; error: unkn
         b.booking_sessions.push({ plateau_key: r.plateau_key, hours: r.hours });
         byBooking.set(r.id, b);
       }
-      return { data: [...byBooking.values()], error: null };
+      // Les créneaux bloqués par le studio : une occupation comme une autre,
+      // arrondie à l'heure vers l'extérieur. Un blocage de tout le studio vaut
+      // pour chaque plateau.
+      const blocks = await this.q.query<{
+        plateau_key: string | null;
+        block_date: string;
+        from_minute: number;
+        to_minute: number;
+      }>(
+        `SELECT plateau_key, block_date, from_minute, to_minute FROM slot_blocks
+         WHERE ($1::date IS NULL OR block_date >= $1::date)
+           AND ($2::date IS NULL OR block_date <= $2::date)
+           AND ($3::text IS NULL OR plateau_key IS NULL OR plateau_key = $3)`,
+        [this.filters.from ?? null, this.filters.to ?? null, this.filters.plateau ?? null],
+      );
+      const blocked = blocks.flatMap((k) => {
+        const startHour = Math.floor(k.from_minute / 60);
+        const hours = Math.ceil(k.to_minute / 60) - startHour;
+        const plateaux = k.plateau_key
+          ? [k.plateau_key]
+          : this.filters.plateau
+            ? [this.filters.plateau]
+            : [...PLATEAU_KEYS];
+        return plateaux.map((plateau_key) => ({
+          preferred_date: k.block_date,
+          arrival_hour: startHour,
+          booking_sessions: [{ plateau_key, hours }],
+        }));
+      });
+      return { data: [...byBooking.values(), ...blocked], error: null };
     } catch (error) {
       return { data: null, error };
     }

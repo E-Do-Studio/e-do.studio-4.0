@@ -26,6 +26,7 @@ import {
   rescheduleBooking,
   setBlockedDate,
 } from './bookings.ts';
+import { deleteSlotBlock, listSlotBlocks, putSlotBlock } from './blocks.ts';
 import { registryErrors } from './calendar-sync.ts';
 import { type Db, pgCode } from './db.ts';
 import { handleChat } from './chat/chat.ts';
@@ -59,6 +60,30 @@ const hour = z.number().int().min(0).max(23);
 const minute = z.number().int().min(0).max(59);
 
 const ymd = z.object({ y: z.number().int(), m: z.number().int(), d: z.number().int() });
+
+// Identifiant du blocage chez l'appelant (un cuid côté etouch).
+const blockId = z.string().regex(/^[A-Za-z0-9_-]{1,80}$/);
+
+const slotBlockSchema = z.object({
+  reason: z.string().min(1).max(40),
+  note: z.string().max(500).nullish(),
+  actor: z.string().max(200).nullish(),
+  lines: z
+    .array(
+      z
+        .object({
+          plateauKey: z.string().min(1).max(60).nullable(),
+          date: isoDate,
+          fromMinute: z.number().int().min(0).max(1439).default(0),
+          toMinute: z.number().int().min(1).max(1440).default(1440),
+        })
+        .refine((line) => line.toMinute > line.fromMinute, {
+          message: 'toMinute doit suivre fromMinute',
+        }),
+    )
+    .min(1)
+    .max(400),
+});
 
 const websiteBookingSchema = z.object({
   mode: z.enum(['quote', 'booking', 'request']),
@@ -617,6 +642,38 @@ export function createApp(deps: AppDeps): Hono<Env> {
   priv.delete('/blocked-dates/:date', async (c) => {
     await setBlockedDate(db, isoDate.parse(c.req.param('date')), null, false);
     return c.json({ ok: true });
+  });
+
+  // Créneaux bloqués par le studio (fermeture, vacances, maintenance, plateaux
+  // gardés pour un client). PUT remplace le blocage entier : le renvoyer est
+  // sans effet de bord.
+  priv.get('/blocks', async (c) => {
+    const q = z.object({ from: isoDate, to: isoDate }).parse(c.req.query());
+    return c.json({ blocks: await listSlotBlocks(db, q.from, q.to) });
+  });
+
+  priv.put('/blocks/:externalId', async (c) => {
+    const externalId = blockId.parse(c.req.param('externalId'));
+    const body = slotBlockSchema.parse(await c.req.json());
+    const result = await putSlotBlock(
+      db,
+      externalId,
+      body,
+      body.actor ?? c.get('caller'),
+    );
+    trackService('slot_block_set', {
+      reason: body.reason,
+      lines: result.lines,
+      overlaps: result.overlaps.length,
+      caller: c.get('caller'),
+    });
+    return c.json({ ok: true, ...result });
+  });
+
+  priv.delete('/blocks/:externalId', async (c) => {
+    const removed = await deleteSlotBlock(db, blockId.parse(c.req.param('externalId')));
+    trackService('slot_block_removed', { lines: removed, caller: c.get('caller') });
+    return c.json({ ok: true, removed });
   });
 
   priv.get('/ical', async (c) => {
