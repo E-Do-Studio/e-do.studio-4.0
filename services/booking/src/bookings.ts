@@ -16,6 +16,7 @@ import {
   dateToIso,
   firstSessionOutsideHours,
   generateReference,
+  type QuoteResult,
   recomputeQuote,
   referencePrefix,
 } from './quote.ts';
@@ -361,6 +362,9 @@ const isActive = (status: BookingStatus) => ACTIVE_STATUSES.includes(status);
 export async function createWebsiteBooking(
   db: Db,
   input: CreateBookingInput,
+  // Devis déjà recalculé par l'appelant (demande simplifiée, qui ajoute le
+  // technicien) ; à défaut, celui du moteur.
+  quote?: QuoteResult,
 ): Promise<{ id: string; reference: string; total: number; clientTotal: number }> {
   const fallbackDate = input.preferredDate ? dateToIso(input.preferredDate) : null;
   const resolved = input.sessions.map((s) => ({
@@ -376,7 +380,7 @@ export async function createWebsiteBooking(
     );
   }
 
-  const breakdown = recomputeQuote(input);
+  const breakdown = quote ?? recomputeQuote(input);
   const reference = generateReference(referencePrefix(input.mode));
   const quoteRef =
     input.mode === 'booking' ? generateReference('EDO-Q-') : reference;

@@ -25,7 +25,10 @@ const schema = z.object({
   STUDIO_EMAIL: z.string().default('contact@e-do.studio'),
   // Où partent les alertes ; le studio par défaut.
   ALERT_EMAIL: z.string().optional(),
-  GOOGLE_CALENDAR_ID: z.string().min(1),
+  // `memory` : agenda en mémoire, rien n'est écrit chez Google. Réservé à une
+  // instance de test, qui ne doit jamais toucher l'agenda du studio.
+  CALENDAR_DRIVER: z.enum(['google', 'memory']).default('google'),
+  GOOGLE_CALENDAR_ID: z.string().optional(),
   // Compte de service (JSON complet) à qui l'agenda est partagé en écriture…
   GOOGLE_SERVICE_ACCOUNT_JSON: z.string().optional(),
   // …ou jeton OAuth d'un compte qui possède l'agenda.
@@ -59,6 +62,10 @@ export type GoogleAuthConfig =
       refreshToken: string;
     };
 
+export type CalendarConfig =
+  | { driver: 'google'; calendarId: string; auth: GoogleAuthConfig }
+  | { driver: 'memory' };
+
 export interface Config {
   port: number;
   databaseUrl: string;
@@ -69,8 +76,7 @@ export interface Config {
   fromEmail: string;
   studioEmail: string;
   alertEmail: string;
-  googleCalendarId: string;
-  googleAuth: GoogleAuthConfig;
+  calendar: CalendarConfig;
   hubspotToken: string | undefined;
   geminiKey: string | undefined;
   zaiKey: string | undefined;
@@ -97,24 +103,33 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     apiKeys.set(secret, name);
   }
 
-  let googleAuth: GoogleAuthConfig;
-  if (e.GOOGLE_SERVICE_ACCOUNT_JSON) {
-    googleAuth = { kind: 'service_account', json: e.GOOGLE_SERVICE_ACCOUNT_JSON };
-  } else if (
-    e.GOOGLE_CLIENT_ID &&
-    e.GOOGLE_CLIENT_SECRET &&
-    e.GOOGLE_REFRESH_TOKEN
-  ) {
-    googleAuth = {
-      kind: 'oauth',
-      clientId: e.GOOGLE_CLIENT_ID,
-      clientSecret: e.GOOGLE_CLIENT_SECRET,
-      refreshToken: e.GOOGLE_REFRESH_TOKEN,
-    };
+  let calendar: CalendarConfig;
+  if (e.CALENDAR_DRIVER === 'memory') {
+    calendar = { driver: 'memory' };
   } else {
-    throw new Error(
-      'Agenda Google : GOOGLE_SERVICE_ACCOUNT_JSON, ou GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET + GOOGLE_REFRESH_TOKEN',
-    );
+    if (!e.GOOGLE_CALENDAR_ID) {
+      throw new Error('Agenda Google : GOOGLE_CALENDAR_ID manquant');
+    }
+    let auth: GoogleAuthConfig;
+    if (e.GOOGLE_SERVICE_ACCOUNT_JSON) {
+      auth = { kind: 'service_account', json: e.GOOGLE_SERVICE_ACCOUNT_JSON };
+    } else if (
+      e.GOOGLE_CLIENT_ID &&
+      e.GOOGLE_CLIENT_SECRET &&
+      e.GOOGLE_REFRESH_TOKEN
+    ) {
+      auth = {
+        kind: 'oauth',
+        clientId: e.GOOGLE_CLIENT_ID,
+        clientSecret: e.GOOGLE_CLIENT_SECRET,
+        refreshToken: e.GOOGLE_REFRESH_TOKEN,
+      };
+    } else {
+      throw new Error(
+        'Agenda Google : GOOGLE_SERVICE_ACCOUNT_JSON, ou GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET + GOOGLE_REFRESH_TOKEN',
+      );
+    }
+    calendar = { driver: 'google', calendarId: e.GOOGLE_CALENDAR_ID, auth };
   }
 
   return {
@@ -127,8 +142,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     fromEmail: e.RESEND_FROM_EMAIL,
     studioEmail: e.STUDIO_EMAIL,
     alertEmail: e.ALERT_EMAIL ?? e.STUDIO_EMAIL,
-    googleCalendarId: e.GOOGLE_CALENDAR_ID,
-    googleAuth,
+    calendar,
     hubspotToken: e.HUBSPOT_PRIVATE_APP_TOKEN,
     geminiKey: e.GEMINI_API_KEY,
     zaiKey: e.ZAI_API_KEY,

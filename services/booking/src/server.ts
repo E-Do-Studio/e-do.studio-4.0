@@ -5,6 +5,7 @@ import { loadConfig } from './config.ts';
 import { createPgDb, migrate } from './db.ts';
 import { createGoogleCalendar } from './google.ts';
 import { createApp } from './http.ts';
+import { createMemoryCalendar } from './memory-calendar.ts';
 import { createResendMailer } from './mailer.ts';
 import { flushLogs, log, startLogShipping } from './logs.ts';
 import { configurePosthog } from './posthog.ts';
@@ -60,7 +61,10 @@ async function acquireWorker(): Promise<void> {
   lockClient = client;
   worker = startWorker({
     db,
-    calendar: createGoogleCalendar(config.googleCalendarId, config.googleAuth),
+    calendar:
+      config.calendar.driver === 'memory'
+        ? createMemoryCalendar()
+        : createGoogleCalendar(config.calendar.calendarId, config.calendar.auth),
     mailer: createResendMailer(config.resendApiKey, config.fromEmail),
     studioEmail: config.studioEmail,
     alertEmail: config.alertEmail,
@@ -68,7 +72,10 @@ async function acquireWorker(): Promise<void> {
     supabase: config.supabase,
     log,
   });
-  log('worker démarré', { supabaseWatch: Boolean(config.supabase) });
+  log('worker démarré', {
+    supabaseWatch: Boolean(config.supabase),
+    calendar: config.calendar.driver,
+  });
 }
 
 function onLockError(err: unknown) {

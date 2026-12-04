@@ -29,6 +29,7 @@ pilotables. Si la v31 utilisait d'autres ids, la réconciliation reprend les
 Publique (CORS limité à `ALLOWED_ORIGINS`, débit limité par IP — la dernière adresse de `X-Forwarded-For`, celle qu'ajoute Traefik —, réservations plafonnées à 5 par adresse e-mail et par jour et à 40 par heure pour tout le site, corps limité à 1 Mo) :
 
 - `POST /v1/public/bookings` : tunnel du site. Le devis est recalculé avec `src/lib/booking-engine.ts`. Réponses : `{ reference, total }` (201), 409 `slot_taken`, 400.
+- `POST /v1/public/booking-requests` : tunnel allégé du site 5.0. `{ contact: { name, email, phone, company, message? }, machines: [{ plateauKey, duration }], date: "AAAA-MM-JJ" | null, technician: "none" | "hour" | "fullDay", postProduction, total? }`. Plusieurs machines (une fois chacune), une durée par machine (`hour` / `halfDay` / `day`, le cyclorama `h5` / `h10`), une seule date sans heure d'arrivée. Devient une demande (`EDO-`, brouillon, aucun créneau retenu) par le même chemin que `/bookings` : même devis recalculé — plus une ligne technicien pour toute la demande, 67,50 € × 1 h ou × 8 h —, même agenda (journée entière par machine), mêmes e-mails, mêmes plafonds (le plafond par IP est partagé avec `/bookings`). Réponses : `{ reference, total }` (201), 400 `invalid_payload` ou `invalid_date` (passée, inexistante, à plus de deux ans).
 - `GET /v1/public/availability?plateau=&from=&to=` : occupation et jours bloqués, sans aucune donnée client.
 - `POST /v1/public/booking-failures` : échec du tunnel côté navigateur, alerte critique immédiate.
 - `POST /v1/public/contact` : formulaire de contact (anti-spam, Turnstile si `TURNSTILE_SECRET_KEY`, 5 messages / 10 min et 15 / jour par IP). Les deux e-mails et HubSpot partent par la file.
@@ -59,6 +60,7 @@ Privée (`Authorization: Bearer <clé>`, une clé par appelant) :
 | `ALLOW_LOCAL_ORIGINS` | `true` pour accepter localhost et le réseau privé (développement) ; `false` par défaut |
 | `RESEND_API_KEY`, `RESEND_FROM_EMAIL` | envoi des e-mails |
 | `STUDIO_EMAIL`, `ALERT_EMAIL` | copie studio et destinataire des alertes (défaut : `contact@e-do.studio`) |
+| `CALENDAR_DRIVER` | `google` (défaut) ou `memory` : agenda en mémoire, rien n'est écrit chez Google. **Instance de test uniquement** ; les variables `GOOGLE_*` ne sont alors plus lues |
 | `GOOGLE_CALENDAR_ID` | agenda du studio |
 | `GOOGLE_SERVICE_ACCOUNT_JSON` | compte de service avec qui l'agenda est partagé (« Modifier les événements »)… |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` | …ou jeton OAuth du compte propriétaire |
@@ -77,6 +79,10 @@ pnpm test        # Postgres réel en WASM (PGlite), Google et Resend simulés
 pnpm typecheck
 pnpm build       # dist/server.js, dist/import-supabase.js
 ```
+
+## Instance de test
+
+Même image, sa propre base, et rien qui touche le monde réel : `CALENDAR_DRIVER=memory`, pas de `HUBSPOT_PRIVATE_APP_TOKEN` ni de `POSTHOG_PROJECT_TOKEN`, `STUDIO_EMAIL` et `ALERT_EMAIL` vers une personne de l'équipe, `ALLOWED_ORIGINS` limité au site de test. Les e-mails au client partent quand même (c'est ce qu'on teste) : n'y saisir que ses propres adresses.
 
 ## Déploiement Coolify
 

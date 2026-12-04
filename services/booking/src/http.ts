@@ -37,7 +37,17 @@ import { renderTunnelFailure } from './mailer.ts';
 import { captureServer, scrubbed, trackService } from './posthog.ts';
 import { hashIp, rateLimit } from './rate-limit.ts';
 import { enqueue } from './queue.ts';
-import type { CreateBookingInput } from './quote.ts';
+import {
+  type CreateBookingInput,
+  durationFits,
+  fromSimpleBooking,
+  type QuoteResult,
+  SIMPLE_DURATIONS,
+  SIMPLE_PLATEAUX,
+  type SimpleBookingInput,
+  simpleQuote,
+  TECHNICIAN_HOURS,
+} from './quote.ts';
 
 export interface AppDeps {
   db: Db;
@@ -128,6 +138,67 @@ const websiteBookingSchema = z.object({
   preferredDate: ymd.nullable().default(null),
   arrivalHour: hour.nullable().default(null),
 });
+
+// Demande simplifiée du site 5.0 : voir `fromSimpleBooking` (quote.ts).
+const PHONE = /^[+\d][\d\s().-]{5,39}$/;
+const simpleBookingSchema = z
+  .object({
+    contact: z.object({
+      name: z.string().trim().min(1).max(200),
+      email: z.string().trim().max(254).regex(/^[^@\s]+@[^@\s]+\.[^@\s]+$/),
+      phone: z.string().trim().regex(PHONE),
+      company: z.string().trim().min(1).max(160),
+      message: z.string().trim().max(4000).default(''),
+    }),
+    machines: z
+      .array(
+        z.object({
+          plateauKey: z.enum(SIMPLE_PLATEAUX),
+          duration: z.enum(Object.keys(SIMPLE_DURATIONS) as [keyof typeof SIMPLE_DURATIONS]),
+        }),
+      )
+      .min(1)
+      .max(SIMPLE_PLATEAUX.length),
+    date: isoDate.nullable().default(null),
+    technician: z.enum(Object.keys(TECHNICIAN_HOURS) as [keyof typeof TECHNICIAN_HOURS]),
+    postProduction: z.boolean(),
+    total: z.number().min(0).max(1_000_000).optional(),
+  })
+  .superRefine((input, ctx) => {
+    const keys = input.machines.map((m) => m.plateauKey);
+    if (new Set(keys).size !== keys.length) {
+      ctx.addIssue({ code: 'custom', path: ['machines'], message: 'machine en double' });
+    }
+    input.machines.forEach((m, i) => {
+      if (!durationFits(m.plateauKey, m.duration)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['machines', i, 'duration'],
+          message: `durée ${m.duration} indisponible pour ${m.plateauKey}`,
+        });
+      }
+    });
+  });
+
+/** Aujourd'hui à Paris, en AAAA-MM-JJ : la date du studio, pas celle du serveur. */
+function parisToday(now = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(now);
+}
+
+/** Une date réelle (pas un 31 février), pas passée, à moins de deux ans. */
+function checkRequestDate(iso: string | null): void {
+  if (!iso) return;
+  const [y, m, d] = iso.split('-').map(Number);
+  const parsed = new Date(Date.UTC(y, m - 1, d));
+  const real =
+    parsed.getUTCFullYear() === y && parsed.getUTCMonth() === m - 1 && parsed.getUTCDate() === d;
+  const today = parisToday();
+  const [ty, tm, td] = today.split('-').map(Number);
+  const limit = new Date(Date.UTC(ty + 2, tm - 1, td)).toISOString().slice(0, 10);
+  if (!real || iso < today || iso > limit) {
+    throw new DomainError(400, 'invalid_date', 'La date doit être aujourd’hui ou plus tard, à moins de deux ans.');
+  }
+}
 
 const failureSchema = z.object({
   error: z.string().max(2000),
@@ -328,12 +399,16 @@ export function createApp(deps: AppDeps): Hono<Env> {
     }),
   );
 
-  pub.post('/bookings', async (c) => {
-    if (!(await rateLimit(db, 'booking', hashIp(clientIp(c)), 10, 600))) {
-      return c.json({ error: 'rate_limited' }, 429);
-    }
-    const raw = await c.req.json();
-    const input = websiteBookingSchema.parse(raw);
+  type Analytics = { distinct_id?: string; source?: string; funnel?: string | null };
+
+  // Une réservation du site, quel que soit le tunnel : plafonds (IP, adresse
+  // e-mail, tout le site), suivi PostHog, écriture.
+  async function submitWebsiteBooking(
+    c: Context<Env>,
+    input: CreateBookingInput,
+    analytics: Analytics,
+    quote?: QuoteResult,
+  ) {
     // Chaque réservation écrit au client : sans plafond par adresse, le
     // formulaire servirait à inonder une boîte depuis notre domaine.
     if (
@@ -350,8 +425,6 @@ export function createApp(deps: AppDeps): Hono<Env> {
       });
       return c.json({ error: 'rate_limited' }, 429);
     }
-    const analytics = (raw as { analytics?: { distinct_id?: string; source?: string; funnel?: string | null } })
-      .analytics ?? {};
     const track = (event: string, reference: string, props: Record<string, unknown> = {}) =>
       captureServer(event, analytics.distinct_id, `booking:${reference}`, {
         reference,
@@ -363,7 +436,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
       });
     let result: Awaited<ReturnType<typeof createWebsiteBooking>>;
     try {
-      result = await createWebsiteBooking(db, input as CreateBookingInput);
+      result = await createWebsiteBooking(db, input, quote);
     } catch (err) {
       if (err instanceof DomainError && err.code === 'slot_taken') {
         await track('booking_slot_conflict', 'unknown', { stage: 'insert' });
@@ -388,6 +461,32 @@ export function createApp(deps: AppDeps): Hono<Env> {
       plateaux: input.sessions.map((s) => s.plateauKey),
     });
     return c.json({ reference: result.reference, total: result.total }, 201);
+  }
+
+  const analyticsOf = (raw: unknown): Analytics =>
+    (raw as { analytics?: Analytics } | null)?.analytics ?? {};
+
+  pub.post('/bookings', async (c) => {
+    if (!(await rateLimit(db, 'booking', hashIp(clientIp(c)), 10, 600))) {
+      return c.json({ error: 'rate_limited' }, 429);
+    }
+    const raw = await c.req.json();
+    const input = websiteBookingSchema.parse(raw);
+    return submitWebsiteBooking(c, input as CreateBookingInput, analyticsOf(raw));
+  });
+
+  // Tunnel allégé du site 5.0 : plusieurs machines, une date, sans heure.
+  // Même plafond par IP que /bookings, partagé : changer de route n'en donne
+  // pas un second.
+  pub.post('/booking-requests', async (c) => {
+    if (!(await rateLimit(db, 'booking', hashIp(clientIp(c)), 10, 600))) {
+      return c.json({ error: 'rate_limited' }, 429);
+    }
+    const raw = await c.req.json();
+    const simple = simpleBookingSchema.parse(raw) as SimpleBookingInput;
+    checkRequestDate(simple.date);
+    const input = fromSimpleBooking(simple);
+    return submitWebsiteBooking(c, input, analyticsOf(raw), simpleQuote(input, simple.technician));
   });
 
   pub.get('/availability', async (c) => {

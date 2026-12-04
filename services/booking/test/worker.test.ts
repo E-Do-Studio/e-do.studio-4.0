@@ -75,5 +75,12 @@ describe('configuration', () => {
   it('refuse une clé trop courte ou un agenda sans accès', () => {
     expect(() => loadConfig({ ...base, BOOKING_API_KEYS: 'etouch:court' })).toThrow();
     expect(() => loadConfig({ ...base, GOOGLE_SERVICE_ACCOUNT_JSON: undefined })).toThrow(/Agenda Google/);
+    expect(() => loadConfig({ ...base, GOOGLE_CALENDAR_ID: undefined })).toThrow(/Agenda Google/);
+  });
+
+  it("une instance de test tourne sans agenda Google, et seulement si on le demande", () => {
+    const test = { ...base, GOOGLE_CALENDAR_ID: undefined, GOOGLE_SERVICE_ACCOUNT_JSON: undefined };
+    expect(loadConfig({ ...test, CALENDAR_DRIVER: 'memory' }).calendar).toEqual({ driver: 'memory' });
+    expect(loadConfig(base).calendar.driver).toBe('google');
   });
 });
