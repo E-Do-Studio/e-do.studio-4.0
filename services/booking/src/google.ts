@@ -21,6 +21,11 @@ export interface CalendarApi {
   remove(eventId: string): Promise<'deleted' | 'gone'>;
   /** Événements non supprimés qui touchent la fenêtre. */
   list(timeMin: string, timeMax: string): Promise<GoogleEvent[]>;
+  /**
+   * Agenda vidé à chaque redémarrage (instance de test) : la réconciliation y
+   * recrée les événements sans alerter, puisque personne ne les a supprimés.
+   */
+  ephemeral?: boolean;
 }
 
 export class GoogleApiError extends Error {

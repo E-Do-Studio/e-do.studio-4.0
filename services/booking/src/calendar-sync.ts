@@ -446,6 +446,7 @@ export async function reconcile(
     );
     report.recreated.push(entry.uid);
     stale.push({ id: entry.booking_id });
+    if (api.ephemeral) continue;
     await raiseAlert(db, {
       key: `calendar:recreated:${entry.uid}`,
       severity: 'warning',

@@ -3,19 +3,14 @@
 // Un travail = un e-mail, envoyé avec une clé d'idempotence Resend dérivée du
 // travail : une reprise après une coupure ne double jamais l'envoi.
 import {
-  type BookingData,
-  type BookingSession,
-  type QuoteData,
-  renderBookingAdmin,
-  renderBookingClient,
-  renderContactAdmin,
-  renderContactClient,
-  renderStatusChangeAdmin,
-  renderStatusChangeClient,
-  type StatusChangeReason,
-  statusChangeAdminLabel,
-  statusChangeSubject,
-} from '../../../supabase/functions/send-email/renderers.ts';
+  type ClientTemplate,
+  renderClientEmail,
+  renderContactClientEmail,
+  renderContactStudioEmail,
+  renderReminderEmail,
+  renderStudioEmail,
+} from './email-templates.ts';
+import type { ReminderPayload } from './reminders.ts';
 import {
   BOOK_PLATEAUX,
   rentalHoursFor,
@@ -44,6 +39,28 @@ export interface OutgoingEmail {
 
 export interface Mailer {
   send(email: OutgoingEmail): Promise<void>;
+}
+
+/**
+ * Ne laisse passer que les destinataires listés (instance de test). Un envoi
+ * refusé ne part pas et réussit quand même, pour ne pas faire retenter la file.
+ */
+export function allowlistMailer(
+  inner: Mailer,
+  allowlist: string[],
+  log?: (msg: string, extra?: Record<string, unknown>) => void,
+): Mailer {
+  if (allowlist.length === 0) return inner;
+  const allowed = new Set(allowlist.map((a) => a.toLowerCase()));
+  return {
+    async send(email) {
+      if (!allowed.has(email.to.trim().toLowerCase())) {
+        log?.('e-mail retenu : destinataire hors liste blanche', { subject: email.subject });
+        return;
+      }
+      await inner.send(email);
+    },
+  };
 }
 
 export function createResendMailer(
@@ -89,41 +106,15 @@ const esc = (v: unknown) =>
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] as string,
   );
 
-function toBookingData(b: BookingBundle['booking']): BookingData {
-  return {
-    reference: b.reference,
-    client_name: b.client_name,
-    client_first_name: b.client_first_name,
-    client_last_name: b.client_last_name,
-    client_email: b.client_email,
-    client_phone: b.client_phone,
-    client_company: b.client_company,
-    client_brand: b.client_brand,
-    client_billing_address: b.client_billing_address,
-    client_siren: b.client_siren,
-    project_type: b.project_type,
-    urgency: b.urgency,
-    total_estimate: b.total_estimate,
-    preferred_date: b.preferred_date,
-    arrival_hour: b.arrival_hour,
-    notes: b.notes,
-  };
-}
+/** URL publique du service : images des e-mails, flux .ics du bouton. */
+export const DEFAULT_PUBLIC_URL = 'https://booking.e-do.studio';
 
-function toQuoteData(bundle: BookingBundle): QuoteData | null {
-  return bundle.quote
-    ? {
-        reference: bundle.quote.reference,
-        rows: bundle.quote.rows,
-        total: bundle.quote.total,
-      }
-    : null;
-}
-
-const REASON: Record<Exclude<EmailPayload['template'], 'created'>, StatusChangeReason> = {
-  rescheduled: 'report',
-  cancelled: 'rejet',
-  updated: 'autre',
+/** Objets des copies au studio, inchangés : des règles de tri en dépendent. */
+const STUDIO_SUBJECT: Record<Exclude<ClientTemplate, 'created'>, string> = {
+  confirmed: 'Réservation confirmée',
+  rescheduled: 'Réservation reportée',
+  cancelled: 'Réservation annulée',
+  updated: 'Mise à jour de votre réservation',
 };
 
 // Les instantanés importés (lignes libérées, format etouch #1526) ne portent
@@ -195,6 +186,7 @@ export async function sendClientEmail(
   studioEmail: string,
   payload: EmailPayload,
   job: { id: number; created_at: string },
+  publicUrl: string = DEFAULT_PUBLIC_URL,
 ): Promise<void> {
   const bundle = await loadBundle(db, payload.bookingId);
   if (!bundle) throw new Error(`réservation ${payload.bookingId} introuvable`);
@@ -225,24 +217,12 @@ export async function sendClientEmail(
     (a): a is Attachment => a != null,
   );
 
-  const b = toBookingData(bundle.booking);
-  const sessions = bundle.sessions as unknown as BookingSession[];
-  const quote = toQuoteData(bundle);
-  const subject =
-    payload.template === 'created'
-      ? `Votre réservation ${b.reference} — E-Do Studio`
-      : statusChangeSubject(REASON[payload.template], b.reference);
-  const html =
-    payload.template === 'created'
-      ? renderBookingClient(b, sessions, quote)
-      : renderStatusChangeClient(
-          b,
-          sessions,
-          quote,
-          REASON[payload.template],
-          payload.template === 'rescheduled' ? bundle.booking.preferred_date : null,
-          payload.message ?? null,
-        );
+  const { subject, html } = renderClientEmail(
+    payload.template,
+    bundle,
+    { publicUrl },
+    payload.message ?? null,
+  );
 
   await mailer.send({
     to: bundle.booking.client_email,
@@ -273,31 +253,58 @@ export async function sendStudioEmail(
   studioEmail: string,
   payload: EmailPayload,
   jobId: number,
+  publicUrl: string = DEFAULT_PUBLIC_URL,
 ): Promise<void> {
   const bundle = await loadBundle(db, payload.bookingId);
   if (!bundle) throw new Error(`réservation ${payload.bookingId} introuvable`);
-  const b = toBookingData(bundle.booking);
-  const sessions = bundle.sessions as unknown as BookingSession[];
-  const quote = toQuoteData(bundle);
-  const created = payload.template === 'created';
+  const b = bundle.booking;
+  const subject =
+    payload.template === 'created'
+      ? `Nouvelle réservation ${b.reference}, ${b.client_name}`
+      : `${STUDIO_SUBJECT[payload.template]}\u202f: ${b.reference}`;
+  const { html } = renderStudioEmail(
+    payload.template,
+    bundle,
+    { publicUrl },
+    subject,
+    payload.message ?? null,
+  );
   await mailer.send({
     to: studioEmail,
-    subject: created
-      ? `Nouvelle réservation ${b.reference} — ${b.client_name}`
-      : `${statusChangeAdminLabel(REASON[payload.template as Exclude<typeof payload.template, 'created'>])} — ${b.reference}`,
-    html: created
-      ? renderBookingAdmin(b, sessions, quote)
-      : renderStatusChangeAdmin(
-          b,
-          sessions,
-          quote,
-          REASON[payload.template as Exclude<typeof payload.template, 'created'>],
-          payload.template === 'rescheduled' ? bundle.booking.preferred_date : null,
-          payload.message ?? null,
-        ),
-    replyTo: bundle.booking.client_email,
+    subject,
+    html,
+    replyTo: b.client_email,
     idempotencyKey: `job-${jobId}`,
   });
+}
+
+/**
+ * Le rappel de la veille. Relu au moment d'envoyer : une réservation annulée,
+ * redevenue en attente ou déplacée entre-temps ne reçoit rien.
+ */
+export async function sendReminderEmail(
+  db: Db,
+  mailer: Mailer,
+  studioEmail: string,
+  payload: ReminderPayload,
+  jobId: number,
+  publicUrl: string = DEFAULT_PUBLIC_URL,
+): Promise<'sent' | 'skipped'> {
+  const bundle = await loadBundle(db, payload.bookingId);
+  if (!bundle || bundle.booking.status !== 'confirmed') return 'skipped';
+  const onDate = bundle.sessions.some(
+    (s) => (s.session_date ?? bundle.booking.preferred_date) === payload.date && s.arrival_hour != null,
+  );
+  if (!onDate) return 'skipped';
+  const { subject, html } = renderReminderEmail(bundle, payload.date, { publicUrl });
+  await mailer.send({
+    to: bundle.booking.client_email,
+    subject,
+    html,
+    replyTo: studioEmail,
+    idempotencyKey: `job-${jobId}`,
+  });
+  return 'sent';
 }
 
 /** Un e-mail du formulaire de contact : accusé au visiteur, ou copie au studio. */
@@ -313,27 +320,25 @@ export async function sendContactEmail(
     message: string;
   },
   jobId: number,
+  publicUrl: string = DEFAULT_PUBLIC_URL,
 ): Promise<void> {
+  const ctx = { publicUrl };
   if (payload.recipient === 'client') {
+    const { subject, html } = renderContactClientEmail(payload, ctx);
     await mailer.send({
       to: payload.email,
-      subject: 'Votre message a bien été reçu — E-Do Studio',
-      html: renderContactClient(payload.nom),
+      subject,
+      html,
       replyTo: studioEmail,
       idempotencyKey: `job-${jobId}`,
     });
     return;
   }
+  const { subject, html } = renderContactStudioEmail(payload, ctx);
   await mailer.send({
     to: studioEmail,
-    subject: `Contact — ${payload.nom}`,
-    html: renderContactAdmin(
-      payload.nom,
-      payload.email,
-      payload.telephone,
-      payload.societe,
-      payload.message,
-    ),
+    subject,
+    html,
     replyTo: payload.email,
     idempotencyKey: `job-${jobId}`,
   });

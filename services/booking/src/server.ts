@@ -5,7 +5,8 @@ import { loadConfig } from './config.ts';
 import { createPgDb, migrate } from './db.ts';
 import { createGoogleCalendar } from './google.ts';
 import { createApp } from './http.ts';
-import { createResendMailer } from './mailer.ts';
+import { createMemoryCalendar } from './memory-calendar.ts';
+import { allowlistMailer, createResendMailer } from './mailer.ts';
 import { flushLogs, log, startLogShipping } from './logs.ts';
 import { configurePosthog } from './posthog.ts';
 import { startWorker } from './worker.ts';
@@ -60,15 +61,26 @@ async function acquireWorker(): Promise<void> {
   lockClient = client;
   worker = startWorker({
     db,
-    calendar: createGoogleCalendar(config.googleCalendarId, config.googleAuth),
-    mailer: createResendMailer(config.resendApiKey, config.fromEmail),
+    calendar:
+      config.calendar.driver === 'memory'
+        ? createMemoryCalendar()
+        : createGoogleCalendar(config.calendar.calendarId, config.calendar.auth),
+    mailer: allowlistMailer(
+      createResendMailer(config.resendApiKey, config.fromEmail),
+      config.emailAllowlist,
+      log,
+    ),
     studioEmail: config.studioEmail,
     alertEmail: config.alertEmail,
+    publicUrl: config.publicUrl,
     hubspotToken: config.hubspotToken,
     supabase: config.supabase,
     log,
   });
-  log('worker démarré', { supabaseWatch: Boolean(config.supabase) });
+  log('worker démarré', {
+    supabaseWatch: Boolean(config.supabase),
+    calendar: config.calendar.driver,
+  });
 }
 
 function onLockError(err: unknown) {
@@ -89,6 +101,9 @@ const app = createApp({
   geminiKey: config.geminiKey,
   zaiKey: config.zaiKey,
   turnstileSecret: config.turnstileSecret,
+  emailAssetsDir:
+    process.env.EMAIL_ASSETS_DIR ??
+    fileURLToPath(new URL('../assets/email', import.meta.url)),
   log,
 });
 const server = serve({ fetch: app.fetch, port: config.port }, (info) =>
