@@ -10,6 +10,7 @@ import type { CalendarApi, GoogleEvent } from './google.ts';
 export function createMemoryCalendar(): CalendarApi {
   const events = new Map<string, GoogleEvent>();
   return {
+    ephemeral: true,
     async upsert(event) {
       events.set(event.id, structuredClone(event));
     },

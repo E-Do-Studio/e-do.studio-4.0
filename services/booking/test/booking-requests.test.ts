@@ -323,6 +323,21 @@ describe('demande simplifiée — de bout en bout', () => {
     expect(await calendar.remove(id)).toBe('deleted');
     expect(await calendar.remove(id)).toBe('gone');
   });
+
+  it("recrée sans alerter quand l'agenda en mémoire repart vide (redémarrage)", async () => {
+    await post(request());
+    const d = deps(db, new FakeCalendar(), new FakeMailer());
+    await drain({ ...d, calendar: createMemoryCalendar() });
+    // Redémarrage : nouvel agenda vide, puis réconciliation.
+    const fresh = createMemoryCalendar();
+    await db.query(`INSERT INTO jobs (kind, payload) VALUES ('calendar.reconcile', '{}')`);
+    await drain({ ...d, calendar: fresh });
+    expect(await fresh.list('', '')).toHaveLength(2);
+    const [{ n }] = await db.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM alerts WHERE key LIKE 'calendar:recreated:%'`,
+    );
+    expect(n).toBe(0);
+  });
 });
 
 describe('demande simplifiée — traduction', () => {
