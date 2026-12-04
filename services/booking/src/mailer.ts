@@ -7,8 +7,10 @@ import {
   renderClientEmail,
   renderContactClientEmail,
   renderContactStudioEmail,
+  renderReminderEmail,
   renderStudioEmail,
 } from './email-templates.ts';
+import type { ReminderPayload } from './reminders.ts';
 import {
   BOOK_PLATEAUX,
   rentalHoursFor,
@@ -252,6 +254,35 @@ export async function sendStudioEmail(
     replyTo: b.client_email,
     idempotencyKey: `job-${jobId}`,
   });
+}
+
+/**
+ * Le rappel de la veille. Relu au moment d'envoyer : une réservation annulée,
+ * redevenue en attente ou déplacée entre-temps ne reçoit rien.
+ */
+export async function sendReminderEmail(
+  db: Db,
+  mailer: Mailer,
+  studioEmail: string,
+  payload: ReminderPayload,
+  jobId: number,
+  publicUrl: string = DEFAULT_PUBLIC_URL,
+): Promise<'sent' | 'skipped'> {
+  const bundle = await loadBundle(db, payload.bookingId);
+  if (!bundle || bundle.booking.status !== 'confirmed') return 'skipped';
+  const onDate = bundle.sessions.some(
+    (s) => (s.session_date ?? bundle.booking.preferred_date) === payload.date && s.arrival_hour != null,
+  );
+  if (!onDate) return 'skipped';
+  const { subject, html } = renderReminderEmail(bundle, payload.date, { publicUrl });
+  await mailer.send({
+    to: bundle.booking.client_email,
+    subject,
+    html,
+    replyTo: studioEmail,
+    idempotencyKey: `job-${jobId}`,
+  });
+  return 'sent';
 }
 
 /** Un e-mail du formulaire de contact : accusé au visiteur, ou copie au studio. */

@@ -86,6 +86,8 @@ pnpm build       # dist/server.js, dist/import-supabase.js
 
 Gabarits de l’identité de marque (fichier Figma « e-do.studio — Identité de marque », page 14 Emails), dans `src/email-templates.ts` : Demande reçue, C’est réservé (photo du plateau, bouton vers le flux .ics, « Préparer votre venue »), Créneau déplacé, Réservation annulée, Réservation mise à jour, Message reçu, et les copies au studio (catégorie « (Studio) », objets inchangés). Tableaux et styles en ligne, 600 px, mode sombre via `prefers-color-scheme`, empilement des lignes sous 480 px. Le symbole et les photos sont des PNG/JPEG de `assets/email/`, servis par le service (`GET /email/:file`, liste fermée) : Gmail et Outlook n’affichent pas le SVG. Aperçus : `node scripts/preview-emails.ts <dossier> <url publique>`.
 
+**Rappel la veille** (« À demain, 9 h » : jour et heure d’arrivée, adresse, téléphone du jour, bouton Itinéraire) : le planificateur le programme à partir de 17 h, heure de Paris, pour chaque réservation **confirmée** qui a une séance le lendemain, une fois par réservation et par jour de séance (table `booking_reminders`). Relu au moment de l’envoi : annulée, repassée en attente ou déplacée entre-temps, elle ne reçoit rien. Pas de copie au studio.
+
 Les alertes restent en texte brut : elles servent à agir, pas à représenter la marque.
 
 ## Instance de test

@@ -12,12 +12,14 @@ import {
 } from './alerts.ts';
 import { type EmailPayload, loadBundle } from './bookings.ts';
 import { reconcile, syncBooking } from './calendar-sync.ts';
+import { type ReminderPayload, scheduleReminders } from './reminders.ts';
 import type { Db } from './db.ts';
 import type { CalendarApi } from './google.ts';
 import {
   renderAlertEmail,
   sendClientEmail,
   sendContactEmail,
+  sendReminderEmail,
   sendStudioEmail,
   type Mailer,
 } from './mailer.ts';
@@ -65,6 +67,7 @@ const KIND_LABEL: Record<string, string> = {
   'email.client': "L'e-mail au client",
   'email.studio': "L'e-mail au studio",
   'email.contact': "L'e-mail du formulaire de contact",
+  'email.reminder': 'Le rappel de la veille',
   'alerts.flush': "L'envoi des alertes",
   'supabase.watch': 'La surveillance de l’ancien Supabase',
 };
@@ -150,6 +153,18 @@ export async function runJob(deps: WorkerDeps, job: Job): Promise<void> {
         attempts: job.attempts,
       });
       return;
+    case 'email.reminder': {
+      const outcome = await sendReminderEmail(
+        db,
+        deps.mailer,
+        deps.studioEmail,
+        job.payload as unknown as ReminderPayload,
+        job.id,
+        deps.publicUrl,
+      );
+      trackService('booking_reminder', { outcome, booking_id: job.payload.bookingId });
+      return;
+    }
     case 'email.contact':
       await sendContactEmail(
         deps.mailer,
@@ -302,6 +317,8 @@ export async function schedule(
     if (opts.watchSupabase) {
       await enqueue(db, 'supabase.watch', {}, { dedupeKey: 'supabase.watch' });
     }
+    // Rappels de la veille, à partir de 17 h (heure de Paris).
+    await scheduleReminders(db, now);
     // Les fenêtres de limite de débit ne servent plus passé un jour.
     await db.query("DELETE FROM rate_limits WHERE window_start < now() - interval '2 days'");
     await db.query(

@@ -42,6 +42,7 @@ export const STUDIO = {
   email: 'contact@e-do.studio',
   site: 'https://e-do.studio',
   terms: 'https://e-do.studio/fr/legal?doc=cgv',
+  maps: 'https://www.google.com/maps/search/?api=1&query=Parc%20d%27activit%C3%A9s%20Victor%20Hugo%2C%20B%C3%A2t%206.7%2C%2069%20boulevard%20Victor%20Hugo%2C%2093400%20Saint-Ouen',
   social: [
     ['Instagram', 'https://www.instagram.com/edostudio/'],
     ['LinkedIn', 'https://www.linkedin.com/company/e-do/'],
@@ -492,6 +493,50 @@ export function quoteLabel(lbl: string): string {
     .filter((part, i, all) => part !== all[i - 1])
     .join(' · ')
     .replace(/(\d)h\b/g, '$1 h');
+}
+
+// ─── Rappel la veille ─────────────────────────────────────────────────────
+
+/**
+ * « À demain, 9 h » : la veille de la séance, le jour, l'heure d'arrivée,
+ * l'adresse et le téléphone du jour ; une seule action, l'itinéraire. Pour une
+ * réservation sur plusieurs jours, `date` dit quelle journée est rappelée.
+ */
+export function renderReminderEmail(bundle: BookingBundle, date: string, ctx: EmailContext): RenderedEmail {
+  const b = bundle.booking;
+  const today = bundle.sessions
+    .filter((s) => (s.session_date ?? b.preferred_date) === date && s.arrival_hour != null)
+    .sort((x, y) => (x.arrival_hour ?? 0) * 60 + (x.arrival_minute ?? 0) - ((y.arrival_hour ?? 0) * 60 + (y.arrival_minute ?? 0)));
+  const first = today[0];
+  const start = first ? (arrival(first) as string) : null;
+  const names = today.map((s) => plateauLabel(s.plateau_key));
+  const where =
+    names.length > 1
+      ? `les plateaux ${names.slice(0, -1).join(', ')} et ${names.at(-1)}`
+      : `le plateau ${names[0] ?? ''}`;
+  const subject = start ? `À demain, ${start}` : 'À demain';
+  const rows: Row[] = [['Arrivée', [longDate(date), start].filter(Boolean).join(', ')]];
+  if (today.length > 1) {
+    for (const s of today) rows.push([plateauLabel(s.plateau_key), hoursRange(s) ?? durationLabel(s)]);
+  }
+  rows.push(['Adresse', STUDIO.address]);
+  rows.push(['Le jour J', link(STUDIO.phone, STUDIO.phoneHref), { html: true }]);
+  return {
+    subject,
+    html: layout({
+      subject,
+      preheader: 'Adresse, accès et contact du jour.',
+      category: 'Réservation',
+      ctx,
+      mention: 'Vous recevez cet email à la suite de votre demande sur e-do.studio.',
+      body: [
+        block(title(subject), S.bloc),
+        block(intro(greeting(b), `Tout est prêt pour votre séance sur ${where}. Voici l’adresse et le contact du jour.`)),
+        block(panel(rows)),
+        block(button('Itinéraire →', STUDIO.maps)),
+      ].join('\n'),
+    }),
+  };
 }
 
 // ─── E-mails au studio ───────────────────────────────────────────────────

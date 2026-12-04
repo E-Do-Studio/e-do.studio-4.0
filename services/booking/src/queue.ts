@@ -10,6 +10,7 @@ export type JobKind =
   | 'email.client'
   | 'email.studio'
   | 'email.contact'
+  | 'email.reminder'
   | 'hubspot.booking'
   | 'hubspot.contact'
   | 'supabase.watch'

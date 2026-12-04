@@ -7,6 +7,7 @@ import {
   renderClientEmail,
   renderContactClientEmail,
   renderContactStudioEmail,
+  renderReminderEmail,
   renderStudioEmail,
 } from '../src/email-templates.ts';
 import type { BookingBundle, Session } from '../src/types.ts';
@@ -112,6 +113,7 @@ const emails = {
   '01-demande-recue': renderClientEmail('created', one, ctx),
   '01b-demande-recue-plusieurs-plateaux': renderClientEmail('created', several, ctx),
   '02-reservation-confirmee': renderClientEmail('confirmed', confirmed, ctx),
+  '02b-rappel-la-veille': renderReminderEmail(confirmed, '2027-03-12', ctx),
   '03-creneau-deplace': renderClientEmail('rescheduled', confirmed, ctx, 'Le plateau Live est en maintenance le matin, nous vous proposons l’après-midi.'),
   '04-reservation-annulee': renderClientEmail('cancelled', one, ctx),
   '05-reservation-mise-a-jour': renderClientEmail('updated', confirmed, ctx),
