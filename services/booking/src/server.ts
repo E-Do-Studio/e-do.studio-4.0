@@ -6,7 +6,7 @@ import { createPgDb, migrate } from './db.ts';
 import { createGoogleCalendar } from './google.ts';
 import { createApp } from './http.ts';
 import { createMemoryCalendar } from './memory-calendar.ts';
-import { createResendMailer } from './mailer.ts';
+import { allowlistMailer, createResendMailer } from './mailer.ts';
 import { flushLogs, log, startLogShipping } from './logs.ts';
 import { configurePosthog } from './posthog.ts';
 import { startWorker } from './worker.ts';
@@ -65,7 +65,11 @@ async function acquireWorker(): Promise<void> {
       config.calendar.driver === 'memory'
         ? createMemoryCalendar()
         : createGoogleCalendar(config.calendar.calendarId, config.calendar.auth),
-    mailer: createResendMailer(config.resendApiKey, config.fromEmail),
+    mailer: allowlistMailer(
+      createResendMailer(config.resendApiKey, config.fromEmail),
+      config.emailAllowlist,
+      log,
+    ),
     studioEmail: config.studioEmail,
     alertEmail: config.alertEmail,
     publicUrl: config.publicUrl,

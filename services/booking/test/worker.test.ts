@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { raiseAlert } from '../src/alerts.ts';
 import { loadConfig } from '../src/config.ts';
+import { allowlistMailer } from '../src/mailer.ts';
 import type { Db } from '../src/db.ts';
 import { requeueStale } from '../src/queue.ts';
 import { schedule } from '../src/worker.ts';
@@ -82,5 +83,22 @@ describe('configuration', () => {
     const test = { ...base, GOOGLE_CALENDAR_ID: undefined, GOOGLE_SERVICE_ACCOUNT_JSON: undefined };
     expect(loadConfig({ ...test, CALENDAR_DRIVER: 'memory' }).calendar).toEqual({ driver: 'memory' });
     expect(loadConfig(base).calendar.driver).toBe('google');
+  });
+});
+
+describe('liste blanche des e-mails (instance de test)', () => {
+  it('seuls les destinataires listés reçoivent, sans tenir compte de la casse', async () => {
+    const inner = new FakeMailer();
+    const mailer = allowlistMailer(inner, ['theo@e-do.studio']);
+    await mailer.send({ to: 'Theo@E-do.studio', subject: 'a', html: '' });
+    await mailer.send({ to: 'theo+test@e-do.studio', subject: 'b', html: '' });
+    await mailer.send({ to: 'client@marque.fr', subject: 'c', html: '' });
+    expect(inner.sent.map((m) => m.subject)).toEqual(['a']);
+  });
+
+  it('sans liste, rien n’est filtré', async () => {
+    const inner = new FakeMailer();
+    await allowlistMailer(inner, []).send({ to: 'client@marque.fr', subject: 'a', html: '' });
+    expect(inner.sent).toHaveLength(1);
   });
 });

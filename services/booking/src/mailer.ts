@@ -41,6 +41,28 @@ export interface Mailer {
   send(email: OutgoingEmail): Promise<void>;
 }
 
+/**
+ * Ne laisse passer que les destinataires listés (instance de test). Un envoi
+ * refusé ne part pas et réussit quand même, pour ne pas faire retenter la file.
+ */
+export function allowlistMailer(
+  inner: Mailer,
+  allowlist: string[],
+  log?: (msg: string, extra?: Record<string, unknown>) => void,
+): Mailer {
+  if (allowlist.length === 0) return inner;
+  const allowed = new Set(allowlist.map((a) => a.toLowerCase()));
+  return {
+    async send(email) {
+      if (!allowed.has(email.to.trim().toLowerCase())) {
+        log?.('e-mail retenu : destinataire hors liste blanche', { subject: email.subject });
+        return;
+      }
+      await inner.send(email);
+    },
+  };
+}
+
 export function createResendMailer(
   apiKey: string,
   from: string,

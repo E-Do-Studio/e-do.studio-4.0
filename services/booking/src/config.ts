@@ -24,6 +24,9 @@ const schema = z.object({
     .default('false')
     .transform((v) => v === 'true'),
   RESEND_API_KEY: z.string().min(1),
+  // Instance de test : seuls ces destinataires reçoivent un e-mail, tout autre
+  // envoi est abandonné et journalisé. Vide (défaut) : aucun filtre.
+  EMAIL_ALLOWLIST: z.string().default(''),
   RESEND_FROM_EMAIL: z.string().default('E-Do Studio <contact@e-do.studio>'),
   STUDIO_EMAIL: z.string().default('contact@e-do.studio'),
   // Où partent les alertes ; le studio par défaut.
@@ -77,6 +80,7 @@ export interface Config {
   allowedOrigins: string[];
   allowLocalOrigins: boolean;
   resendApiKey: string;
+  emailAllowlist: string[];
   fromEmail: string;
   studioEmail: string;
   alertEmail: string;
@@ -144,6 +148,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     allowedOrigins: list(e.ALLOWED_ORIGINS),
     allowLocalOrigins: e.ALLOW_LOCAL_ORIGINS,
     resendApiKey: e.RESEND_API_KEY,
+    emailAllowlist: list(e.EMAIL_ALLOWLIST).map((a) => a.toLowerCase()),
     fromEmail: e.RESEND_FROM_EMAIL,
     studioEmail: e.STUDIO_EMAIL,
     alertEmail: e.ALERT_EMAIL ?? e.STUDIO_EMAIL,

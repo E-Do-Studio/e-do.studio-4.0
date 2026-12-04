@@ -62,6 +62,7 @@ Privée (`Authorization: Bearer <clé>`, une clé par appelant) :
 | `ALLOW_LOCAL_ORIGINS` | `true` pour accepter localhost et le réseau privé (développement) ; `false` par défaut |
 | `RESEND_API_KEY`, `RESEND_FROM_EMAIL` | envoi des e-mails |
 | `STUDIO_EMAIL`, `ALERT_EMAIL` | copie studio et destinataire des alertes (défaut : `contact@e-do.studio`) |
+| `EMAIL_ALLOWLIST` | instance de test : seuls ces destinataires reçoivent un e-mail (`theo@e-do.studio`), le reste est retenu et journalisé ; vide par défaut |
 | `CALENDAR_DRIVER` | `google` (défaut) ou `memory` : agenda en mémoire, rien n'est écrit chez Google. **Instance de test uniquement** ; les variables `GOOGLE_*` ne sont alors plus lues |
 | `GOOGLE_CALENDAR_ID` | agenda du studio |
 | `GOOGLE_SERVICE_ACCOUNT_JSON` | compte de service avec qui l'agenda est partagé (« Modifier les événements »)… |
@@ -92,7 +93,7 @@ Les alertes restent en texte brut : elles servent à agir, pas à représenter l
 
 ## Instance de test
 
-Même image, sa propre base, et rien qui touche le monde réel : `CALENDAR_DRIVER=memory`, pas de `HUBSPOT_PRIVATE_APP_TOKEN` ni de `POSTHOG_PROJECT_TOKEN`, `STUDIO_EMAIL` et `ALERT_EMAIL` vers une personne de l'équipe, `ALLOWED_ORIGINS` limité au site de test. Les e-mails au client partent quand même (c'est ce qu'on teste) : n'y saisir que ses propres adresses.
+Même image, sa propre base, et rien qui touche le monde réel : `CALENDAR_DRIVER=memory`, pas de `HUBSPOT_PRIVATE_APP_TOKEN` ni de `POSTHOG_PROJECT_TOKEN`, `STUDIO_EMAIL` et `ALERT_EMAIL` vers une personne de l'équipe, `ALLOWED_ORIGINS` limité au site de test. `EMAIL_ALLOWLIST` limite les envois à l'équipe : un client saisi par erreur, ou une adresse « + » que la réception Hostinger renverrait vers `contact@`, ne reçoit rien.
 
 ## Déploiement Coolify
 
