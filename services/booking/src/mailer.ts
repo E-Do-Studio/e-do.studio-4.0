@@ -260,8 +260,8 @@ export async function sendStudioEmail(
   const b = bundle.booking;
   const subject =
     payload.template === 'created'
-      ? `Nouvelle réservation ${b.reference} — ${b.client_name}`
-      : `${STUDIO_SUBJECT[payload.template]} — ${b.reference}`;
+      ? `Nouvelle réservation ${b.reference}, ${b.client_name}`
+      : `${STUDIO_SUBJECT[payload.template]}\u202f: ${b.reference}`;
   const { html } = renderStudioEmail(
     payload.template,
     bundle,

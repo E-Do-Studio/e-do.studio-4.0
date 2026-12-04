@@ -47,9 +47,9 @@ describe('récapitulatif', () => {
     ]);
     const confirmed = bookingRows(bundle, 'confirmee');
     expect(labels(confirmed)).toEqual(['Référence', 'Plateau', 'Date', 'Horaires', 'Technicien', 'Total']);
-    expect(confirmed.find(([l]) => l === 'Horaires')?.[1]).toBe('10 h – 14 h');
-    expect(confirmed.find(([l]) => l === 'Technicien')?.[1]).toBe('Oui, 1 h de prise en main');
-    expect(confirmed.find(([l]) => l === 'Total')?.[1]).toBe('687,50 € HT');
+    expect(confirmed.find(([l]) => l === 'Horaires')?.[1]).toBe('10h–14h');
+    expect(confirmed.find(([l]) => l === 'Technicien')?.[1]).toBe('Oui, 1\u202fh de prise en main');
+    expect(confirmed.find(([l]) => l === 'Total')?.[1]).toBe('687,50\u202f€ HT');
   });
 
   it('plusieurs machines : la date une fois, puis une ligne par machine', async () => {
@@ -61,8 +61,8 @@ describe('récapitulatif', () => {
       'none',
     );
     const rows = bookingRows(bundle, 'demande');
-    expect(rows.find(([l]) => l === '01 Live')?.[1]).toBe('Journée, 10 h – 18 h');
-    expect(rows.find(([l]) => l === '05 Cyclorama')?.[1]).toBe('5 h, 9 h – 14 h');
+    expect(rows.find(([l]) => l === '01 Live')?.[1]).toBe('Journée, 10h–18h');
+    expect(rows.find(([l]) => l === '05 Cyclorama')?.[1]).toBe('5\u202fh, 9h–14h');
     expect(rows.find(([l]) => l === 'Technicien')?.[1]).toBe('Non');
     expect(rows.filter(([l]) => l === 'Date')).toHaveLength(1);
   });
@@ -71,10 +71,10 @@ describe('récapitulatif', () => {
     const s = (over: Partial<Session>) => ({ plateau_key: 'live', slot_type: 'hour', hours: 1, cyclo_mode: null, arrival_hour: 10, arrival_minute: 30, ...over }) as Session;
     expect(durationLabel(s({}))).toBe('1 heure');
     expect(durationLabel(s({ slot_type: 'full', hours: 16 }))).toBe('2 journées');
-    expect(durationLabel(s({ plateau_key: 'cyclorama', cyclo_mode: 'fullH' }))).toBe('10 h');
-    expect(hoursRange(s({}))).toBe('10 h 30 – 11 h 30');
-    expect(quoteLabel('Cyclorama · Cyclorama · 5h')).toBe('Cyclorama · 5 h');
-    expect(quoteLabel('Live · Demi-journée (4h)')).toBe('Live · Demi-journée (4 h)');
+    expect(durationLabel(s({ plateau_key: 'cyclorama', cyclo_mode: 'fullH' }))).toBe('10\u202fh');
+    expect(hoursRange(s({}))).toBe('10h30–11h30');
+    expect(quoteLabel('Cyclorama · Cyclorama · 5h')).toBe('Cyclorama, 5\u202fh');
+    expect(quoteLabel('Live · Demi-journée (4h)')).toBe('Live, Demi-journée (4\u202fh)');
   });
 });
 
@@ -82,7 +82,7 @@ describe('gabarits', () => {
   it('« Demande reçue » : objet, préheader, prénom, images servies par le service', async () => {
     const { bundle } = await book([{ plateauKey: 'eclipse', duration: 'hour', arrivalHour: 11 }]);
     const { subject, html } = renderClientEmail('created', bundle, ctx);
-    expect(subject).toMatch(/^Demande reçue — Eclipse, \d+ \S+$/);
+    expect(subject).toMatch(/^Demande reçue\u202f: Eclipse, \d+ \S+$/);
     expect(html).toContain(`Référence ${bundle.booking.reference}. Confirmation à suivre.`);
     expect(html).toContain('Bonjour Camille,');
     expect(html).toContain('https://booking.example/email/symbole-noir.png');
@@ -94,7 +94,7 @@ describe('gabarits', () => {
   it('« C’est réservé » : photo du plateau, un seul bouton vers le flux .ics', async () => {
     const { bundle } = await book([{ plateauKey: 'vertical', duration: 'halfDay', arrivalHour: 10 }]);
     const { subject, html } = renderClientEmail('confirmed', bundle, ctx);
-    expect(subject).toMatch(/^C’est réservé — Vertical, /);
+    expect(subject).toMatch(/^C’est réservé\u202f: Vertical, /);
     expect(html).toContain('https://booking.example/email/plateau-vertical.jpg');
     expect(html).toContain(`https://booking.example/v1/public/ical/${bundle.booking.reference}`);
     expect(html.match(/class="btn"/g)).toHaveLength(1);
@@ -126,10 +126,10 @@ describe('envoi', () => {
     await confirmBooking(db, id, { name: 'studio', source: 'etouch' }, { notifyClient: true });
     await drain(d);
     const client = mailer.sent.find((m) => m.to === 'camille@marque.fr');
-    expect(client?.subject).toMatch(/^C’est réservé — Live, /);
+    expect(client?.subject).toMatch(/^C’est réservé\u202f: Live, /);
     expect(client?.attachments?.[0]?.content).toContain('METHOD:REQUEST');
     expect(mailer.sent.find((m) => m.to === 'contact@e-do.studio')?.subject).toBe(
-      `Réservation confirmée — ${bundle.booking.reference}`,
+      `Réservation confirmée\u202f: ${bundle.booking.reference}`,
     );
   });
 
@@ -153,10 +153,10 @@ describe('envoi', () => {
     await cancelBooking(db, id, { name: 'studio', source: 'etouch' }, { notifyClient: true });
     await drain(d);
     expect(mailer.sent.find((m) => m.to === 'camille@marque.fr')?.subject).toBe(
-      `Réservation annulée — ${bundle.booking.reference}`,
+      `Réservation annulée\u202f: ${bundle.booking.reference}`,
     );
     expect(mailer.sent.find((m) => m.to === 'contact@e-do.studio')?.subject).toBe(
-      `Réservation annulée — ${bundle.booking.reference}`,
+      `Réservation annulée\u202f: ${bundle.booking.reference}`,
     );
   });
 });

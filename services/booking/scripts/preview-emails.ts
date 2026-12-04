@@ -118,7 +118,7 @@ const emails = {
   '04-reservation-annulee': renderClientEmail('cancelled', one, ctx),
   '05-reservation-mise-a-jour': renderClientEmail('updated', confirmed, ctx),
   '06-message-recu': renderContactClientEmail(contact, ctx),
-  '07-studio-nouvelle-demande': renderStudioEmail('created', several, ctx, 'Nouvelle réservation EDO-R-7K2M9Q — Camille Durand'),
+  '07-studio-nouvelle-demande': renderStudioEmail('created', several, ctx, 'Nouvelle réservation EDO-R-7K2M9Q, Camille Durand'),
   '08-studio-contact': renderContactStudioEmail(contact, ctx),
 };
 

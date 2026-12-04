@@ -306,8 +306,8 @@ describe('demande simplifiée — de bout en bout', () => {
     expect(to).toEqual(['camille@marque.fr', 'contact@e-do.studio']);
     const client = mailer.sent.find((m) => m.to === 'camille@marque.fr');
     // Gabarit « Demande reçue » ; les plateaux dans l’ordre des horaires.
-    expect(client?.subject).toMatch(/^Demande reçue — Cyclorama \+ Live, /);
-    expect(client?.html).toContain('Demande reçue.');
+    expect(client?.subject).toMatch(/^Demande reçue\u202f: Cyclorama \+ Live, /);
+    expect(client?.html).toContain('Demande reçue');
     expect(client?.html).toContain(reference);
 
     const starts = [...calendar.events.values()].map((e) => e.start?.dateTime?.slice(0, 16)).sort();

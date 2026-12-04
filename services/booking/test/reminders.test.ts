@@ -82,7 +82,7 @@ describe('programmation', () => {
 });
 
 describe('envoi', () => {
-  it('« À demain, 10 h » au client seul, avec l’itinéraire', async () => {
+  it('« À demain, 10h » au client seul, avec l’itinéraire', async () => {
     const date = day(10);
     const id = await book(date);
     await confirmBooking(db, id, studio);
@@ -93,7 +93,7 @@ describe('envoi', () => {
     expect(mailer.sent).toHaveLength(1);
     const [mail] = mailer.sent;
     expect(mail.to).toBe('camille@marque.fr');
-    expect(mail.subject).toBe('À demain, 10 h');
+    expect(mail.subject).toBe('À demain, 10h');
     expect(mail.html).toContain('Tout est prêt pour votre séance sur le plateau 01 Live.');
     expect(mail.html).toContain('Itinéraire →');
     expect(mail.html).toContain('https://www.google.com/maps/search/');
@@ -120,9 +120,9 @@ describe('envoi', () => {
     await confirmBooking(db, id, studio);
     const bundle = (await loadBundle(db, id)) as BookingBundle;
     const { subject, html } = renderReminderEmail(bundle, date, { publicUrl: 'https://booking.example' });
-    expect(subject).toBe('À demain, 9 h');
+    expect(subject).toBe('À demain, 9h');
     expect(html).toContain('sur les plateaux 05 Cyclorama et 02 Eclipse.');
-    expect(html).toContain('9 h – 14 h');
-    expect(html).toContain('15 h – 16 h');
+    expect(html).toContain('9h–14h');
+    expect(html).toContain('15h–16h');
   });
 });

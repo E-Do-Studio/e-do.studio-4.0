@@ -23,6 +23,8 @@ import type { Booking, BookingBundle, QuoteLine, Session } from './types.ts';
 // ─── Tokens ────────────────────────────────────────────────────────────────
 
 const FONT = "'Helvetica Neue',Helvetica,Arial,sans-serif";
+/** Espace fine insécable : avant ? : ; ! et entre un nombre et son unité (« 5 h », « 620 € »). */
+const NB = '\u202f';
 const C = { fond: '#ffffff', texte: '#000000', secondaire: '#767676', reserve: '#eeeeee' };
 const S = { marge: 48, gouttiere: 16, respiration: 32, bloc: 64 };
 const T = {
@@ -34,7 +36,10 @@ const T = {
 
 export const STUDIO = {
   name: 'E-do studio',
-  address: '69 bd Victor Hugo, bât. 6.7, 93400 Saint-Ouen',
+  /** Le bâtiment et le parc d'abord : l'adresse postale seule ne mène pas à la bonne porte. */
+  building: 'Bâtiment 6.7, Parc d’activités Victor Hugo',
+  street: '69 bd Victor Hugo, 93400 Saint-Ouen',
+  address: 'Bâtiment 6.7, Parc d’activités Victor Hugo, 69 bd Victor Hugo, 93400 Saint-Ouen',
   // Trait d'union insécable : « Saint-Ouen » ne se coupe pas en fin de ligne.
   access: 'Métro Garibaldi ou Mairie de Saint\u2011Ouen',
   phone: '01 44 04 11 49',
@@ -95,13 +100,13 @@ export const plateauLabel = (key: string) =>
   PLATEAU_NUMBER[key] ? `${PLATEAU_NUMBER[key]} ${plateauName(key)}` : plateauName(key);
 
 const euro = (n: number) =>
-  `${n.toLocaleString('fr-FR', { maximumFractionDigits: 2, minimumFractionDigits: Number.isInteger(n) ? 0 : 2 })} € HT`;
+  `${n.toLocaleString('fr-FR', { maximumFractionDigits: 2, minimumFractionDigits: Number.isInteger(n) ? 0 : 2 })}${NB}€ HT`;
 
-/** 9 → « 9 h », 9 h 30 → « 9 h 30 ». */
+/** Heure d'horloge, sans espace (chapitre 08 Écriture) : 9 → « 9h », 9 h 30 → « 9h30 ». */
 const clock = (minutes: number) => {
   const h = Math.floor(minutes / 60) % 24;
   const m = Math.round(minutes % 60);
-  return m ? `${h} h ${String(m).padStart(2, '0')}` : `${h} h`;
+  return m ? `${h}h${String(m).padStart(2, '0')}` : `${h}h`;
 };
 
 /** « Jeudi 12 mars », l'année seulement si ce n'est pas l'année en cours. */
@@ -134,25 +139,25 @@ const slotOf = (s: Session): SlotState => ({
 
 export function durationLabel(s: Session): string {
   if (s.plateau_key === 'cyclorama') {
-    if (s.cyclo_mode === 'halfH') return '5 h';
-    if (s.cyclo_mode === 'editorial') return '10 h, éditorial';
-    return '10 h';
+    if (s.cyclo_mode === 'halfH') return `5${NB}h`;
+    if (s.cyclo_mode === 'editorial') return `10${NB}h, éditorial`;
+    return `10${NB}h`;
   }
   const h = s.hours ?? 0;
   if (s.slot_type === 'hour') return h === 1 ? '1 heure' : `${h} heures`;
-  if (s.slot_type === 'half') return h && h !== 4 ? `Demi-journée (${h} h)` : 'Demi-journée';
+  if (s.slot_type === 'half') return h && h !== 4 ? `Demi-journée (${h}${NB}h)` : 'Demi-journée';
   const days = Math.floor((h || 8) / 8);
   const rest = (h || 8) - days * 8;
-  return `${days > 1 ? `${days} journées` : 'Journée'}${rest ? ` et ${rest} h` : ''}`;
+  return `${days > 1 ? `${days} journées` : 'Journée'}${rest ? ` et ${rest}${NB}h` : ''}`;
 }
 
-/** « 9 h – 13 h », ou null sans heure d'arrivée. */
+/** « 9h–13h », ou null sans heure d'arrivée. */
 export function hoursRange(s: Session): string | null {
   if (s.arrival_hour == null) return null;
   const start = s.arrival_hour * 60 + (s.arrival_minute ?? 0);
   const plateau = BOOK_PLATEAUX.find((p) => p.k === s.plateau_key);
   const length = dailyOccupancyHoursFor(slotOf(s), plateau) * 60;
-  return `${clock(start)} – ${clock(start + length)}`;
+  return `${clock(start)}–${clock(start + length)}`;
 }
 
 const arrival = (s: Session) =>
@@ -162,11 +167,11 @@ const arrival = (s: Session) =>
 function technicianOf(rows: QuoteLine[]): string {
   const labels: string[] = [];
   for (const { lbl } of rows) {
-    if (lbl === 'Technicien · 1h') labels.push('Oui, 1 h de prise en main');
+    if (lbl === 'Technicien · 1h') labels.push(`Oui, 1${NB}h de prise en main`);
     else if (/^Technicien · journée/.test(lbl)) labels.push('Oui, toute la journée');
     else if (/^(Opérateur machine|Styliste)/.test(lbl)) labels.push(lbl.replace(/ · /g, ', '));
   }
-  return labels.length ? labels.join(' · ') : 'Non';
+  return labels.length ? labels.join(' + ') : 'Non';
 }
 
 const firstName = (b: Booking) =>
@@ -183,6 +188,8 @@ function subjectSlot(bundle: BookingBundle): string {
   const date = bundle.sessions.find((s) => s.session_date)?.session_date ?? bundle.booking.preferred_date;
   return date ? `${names}, ${shortDate(date)}` : names || bundle.booking.reference;
 }
+
+const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 // ─── Composants ────────────────────────────────────────────────────────────
 
@@ -254,7 +261,7 @@ function footer(mention: string): string {
     '&nbsp;&nbsp;&nbsp;',
   );
   return `<tr><td class="px" style="${px};padding-top:${S.bloc}px;padding-bottom:${S.marge}px">
-<p class="fg" style="margin:0;${small};color:${C.texte}">${esc(STUDIO.name)}<br>${esc(STUDIO.address)}<br>${link(STUDIO.phone, STUDIO.phoneHref)} · ${link(STUDIO.email, `mailto:${STUDIO.email}`)}</p>
+<p class="fg" style="margin:0;${small};color:${C.texte}">${esc(STUDIO.name)}<br>${esc(STUDIO.building)}<br>${esc(STUDIO.street)}<br>${link(STUDIO.phone, STUDIO.phoneHref)}<br>${link(STUDIO.email, `mailto:${STUDIO.email}`)}</p>
 <p class="fg" style="margin:16px 0 0;${small};color:${C.texte}">${links}</p>
 <p class="mute" style="margin:16px 0 0;${small};color:${C.secondaire}">${esc(mention)}</p>
 </td></tr>`;
@@ -322,10 +329,13 @@ ${footer(opts.mention)}
 
 // ─── Récapitulatif de réservation ───────────────────────────────────────────
 
+/** Ligne « Adresse » : bâtiment et parc, puis rue et ville. */
+const addressRow: Row = ['Adresse', `${esc(STUDIO.building)}<br>${esc(STUDIO.street)}`, { html: true }];
+
 /**
  * Les Lignes du récapitulatif. Une machine : Plateau, Date, Arrivée, Durée
  * (ou Horaires une fois confirmée). Plusieurs : Date si commune, puis une
- * ligne par machine (« 02 Eclipse — 1 heure, 11 h – 12 h »).
+ * ligne par machine (« 02 Eclipse » : « 1 heure, 11h–12h »).
  */
 export function bookingRows(bundle: BookingBundle, mode: 'demande' | 'confirmee'): Row[] {
   const { booking, sessions, quote } = bundle;
@@ -383,24 +393,24 @@ export function renderClientEmail(
   const studioNote = message
     ? block(subtitle('Le mot de l’équipe')) + block(quoteBlock(message), 16)
     : '';
-  const question = block(p('Une question ? Répondez simplement à cet email.', 'secondaire'));
+  const question = block(p(`Une question${NB}? Répondez simplement à cet email.`, 'secondaire'));
   const mention = 'Vous recevez cet email à la suite de votre demande sur e-do.studio.';
 
   if (template === 'confirmed') {
     const first = bundle.sessions[0];
     const range = first ? hoursRange(first) : null;
-    const subject = `C’est réservé — ${subjectSlot(bundle)}`;
+    const subject = `C’est réservé${NB}: ${subjectSlot(bundle)}`;
     return {
       subject,
       html: layout({
         subject,
-        preheader: [range, STUDIO.address.replace(', bât. 6.7, 93400', ',')].filter(Boolean).join(', ') + '.',
+        preheader: capitalize([range, 'bâtiment 6.7, Parc d’activités Victor Hugo, Saint-Ouen'].filter(Boolean).join(', ')) + '.',
         category: 'Réservation',
         ctx,
         mention,
         hero: photo(first, ctx),
         body: [
-          block(title('C’est réservé.')),
+          block(title('C’est réservé')),
           block(intro(greeting(b), several
             ? 'Vos créneaux sont confirmés. Les plateaux sont préparés avant votre arrivée.'
             : 'Votre créneau est confirmé. Le plateau est préparé avant votre arrivée.')),
@@ -409,7 +419,7 @@ export function renderClientEmail(
           studioNote,
           block(subtitle('Préparer votre venue')),
           block(panel([
-            ['Adresse', STUDIO.address],
+            addressRow,
             ['Accès', STUDIO.access],
           ]), 16),
           block(p(`Pour décaler ou annuler, répondez à cet email. ${link('Conditions d’annulation sur e-do.studio →', STUDIO.terms, 'secondaire')}`, 'secondaire')),
@@ -419,7 +429,7 @@ export function renderClientEmail(
   }
 
   if (template === 'created') {
-    const subject = `Demande reçue — ${subjectSlot(bundle)}`;
+    const subject = `Demande reçue${NB}: ${subjectSlot(bundle)}`;
     return {
       subject,
       html: layout({
@@ -429,7 +439,7 @@ export function renderClientEmail(
         ctx,
         mention,
         body: [
-          block(title('Demande reçue.'), S.bloc),
+          block(title('Demande reçue'), S.bloc),
           block(intro(
             greeting(b),
             `Merci pour votre demande. Nous vérifions la disponibilité ${several ? 'des plateaux' : 'du plateau'} et revenons vers vous pour confirmer ${several ? 'les créneaux' : 'le créneau'}. Rien n’est réservé tant que vous n’avez pas reçu cette confirmation.`,
@@ -443,21 +453,21 @@ export function renderClientEmail(
 
   const copy = {
     rescheduled: {
-      subject: `Créneau déplacé — ${subjectSlot(bundle)}`,
+      subject: `Créneau déplacé${NB}: ${subjectSlot(bundle)}`,
       preheader: 'Votre nouveau créneau, et l’invitation de votre agenda mise à jour.',
-      title: 'Créneau déplacé.',
-      text: 'Votre réservation a été déplacée. Voici le nouveau créneau ; l’invitation jointe met votre agenda à jour.',
+      title: 'Créneau déplacé',
+      text: `Votre réservation a été déplacée. Voici le nouveau créneau${NB}; l’invitation jointe met votre agenda à jour.`,
     },
     cancelled: {
-      subject: `Réservation annulée — ${b.reference}`,
+      subject: `Réservation annulée${NB}: ${b.reference}`,
       preheader: 'Nous ne pouvons pas donner suite à ce créneau.',
-      title: 'Réservation annulée.',
+      title: 'Réservation annulée',
       text: 'Nous ne pouvons pas donner suite à votre demande pour ce créneau. Répondez à cet email ou appelez-nous pour trouver une autre date.',
     },
     updated: {
-      subject: `Réservation mise à jour — ${subjectSlot(bundle)}`,
+      subject: `Réservation mise à jour${NB}: ${subjectSlot(bundle)}`,
       preheader: `Référence ${b.reference}. Le récapitulatif à jour.`,
-      title: 'Réservation mise à jour.',
+      title: 'Réservation mise à jour',
       text: 'Votre réservation a été modifiée. Voici le récapitulatif à jour.',
     },
   }[template];
@@ -476,7 +486,7 @@ export function renderClientEmail(
         studioNote,
         block(panel(bookingRows(bundle, b.status === 'confirmed' ? 'confirmee' : 'demande'))),
         template === 'cancelled'
-          ? block(p(`Pour une autre date : ${link(STUDIO.phone, STUDIO.phoneHref, 'secondaire')}.`, 'secondaire'))
+          ? block(p(`Pour une autre date${NB}: ${link(STUDIO.phone, STUDIO.phoneHref, 'secondaire')}.`, 'secondaire'))
           : question,
       ].join('\n'),
     }),
@@ -485,20 +495,21 @@ export function renderClientEmail(
 
 /**
  * Libellé de devis lisible : le moteur écrit « Cyclorama · Cyclorama · 5h »
- * (préfixe du plateau + libellé du mode) et « 4h » sans espace.
+ * (préfixe du plateau + libellé du mode) et « 4h » sans espace ; l'e-mail
+ * affiche « Cyclorama, 5 h ».
  */
 export function quoteLabel(lbl: string): string {
   return lbl
     .split(' · ')
     .filter((part, i, all) => part !== all[i - 1])
-    .join(' · ')
-    .replace(/(\d)h\b/g, '$1 h');
+    .join(', ')
+    .replace(/(\d)h\b/g, `$1${NB}h`);
 }
 
 // ─── Rappel la veille ─────────────────────────────────────────────────────
 
 /**
- * « À demain, 9 h » : la veille de la séance, le jour, l'heure d'arrivée,
+ * « À demain, 9h » : la veille de la séance, le jour, l'heure d'arrivée,
  * l'adresse et le téléphone du jour ; une seule action, l'itinéraire. Pour une
  * réservation sur plusieurs jours, `date` dit quelle journée est rappelée.
  */
@@ -519,8 +530,8 @@ export function renderReminderEmail(bundle: BookingBundle, date: string, ctx: Em
   if (today.length > 1) {
     for (const s of today) rows.push([plateauLabel(s.plateau_key), hoursRange(s) ?? durationLabel(s)]);
   }
-  rows.push(['Adresse', STUDIO.address]);
-  rows.push(['Le jour J', link(STUDIO.phone, STUDIO.phoneHref), { html: true }]);
+  rows.push(addressRow);
+  rows.push(['Téléphone', link(STUDIO.phone, STUDIO.phoneHref), { html: true }]);
   return {
     subject,
     html: layout({
@@ -542,11 +553,11 @@ export function renderReminderEmail(bundle: BookingBundle, date: string, ctx: Em
 // ─── E-mails au studio ───────────────────────────────────────────────────
 
 const STUDIO_TITLE: Record<ClientTemplate, string> = {
-  created: 'Nouvelle demande.',
-  confirmed: 'Réservation confirmée.',
-  rescheduled: 'Créneau déplacé.',
-  cancelled: 'Réservation annulée.',
-  updated: 'Réservation mise à jour.',
+  created: 'Nouvelle demande',
+  confirmed: 'Réservation confirmée',
+  rescheduled: 'Créneau déplacé',
+  cancelled: 'Réservation annulée',
+  updated: 'Réservation mise à jour',
 };
 
 /** Copie interne : le client, la réservation, le devis ligne à ligne. */
@@ -580,7 +591,7 @@ export function renderStudioEmail(
     subject,
     html: layout({
       subject,
-      preheader: `${b.client_name}${b.client_company ? `, ${b.client_company}` : ''} — ${subjectSlot(bundle)}`,
+      preheader: `${b.client_name}${b.client_company ? `, ${b.client_company}` : ''}, ${subjectSlot(bundle)}`,
       category: 'Studio',
       ctx,
       mention: 'Copie interne du service de réservation. Répondre écrit directement au client.',
@@ -621,20 +632,20 @@ export function renderContactClientEmail(m: ContactMessage, ctx: EmailContext): 
       ctx,
       mention: 'Vous recevez cet email à la suite de votre message sur e-do.studio.',
       body: [
-        block(title('Message reçu.'), S.bloc),
+        block(title('Message reçu'), S.bloc),
         block(intro(
           name ? `Bonjour ${name},` : 'Bonjour,',
           'Merci de nous avoir écrit. Nous lisons chaque message et revenons vers vous rapidement. Pour rappel, voici ce que vous nous avez envoyé.',
         )),
         block(quoteBlock(m.message)),
-        block(p(`Pour une demande urgente : ${link(STUDIO.phone, STUDIO.phoneHref, 'secondaire')}.`, 'secondaire')),
+        block(p(`Pour une demande urgente${NB}: ${link(STUDIO.phone, STUDIO.phoneHref, 'secondaire')}.`, 'secondaire')),
       ].join('\n'),
     }),
   };
 }
 
 export function renderContactStudioEmail(m: ContactMessage, ctx: EmailContext): RenderedEmail {
-  const subject = `Contact — ${m.nom}`;
+  const subject = `Contact${NB}: ${m.nom}`;
   const rows: Row[] = [
     ['Nom', m.nom],
     ...(m.societe ? ([['Société', m.societe]] as Row[]) : []),
@@ -647,12 +658,12 @@ export function renderContactStudioEmail(m: ContactMessage, ctx: EmailContext): 
     subject,
     html: layout({
       subject,
-      preheader: `${m.nom}${m.societe ? `, ${m.societe}` : ''} : ${m.message.slice(0, 90)}`,
+      preheader: `${m.nom}${m.societe ? `, ${m.societe}` : ''}${NB}: ${m.message.slice(0, 90)}`,
       category: 'Studio',
       ctx,
       mention: 'Copie interne du formulaire de contact. Répondre écrit directement à l’expéditeur.',
       body: [
-        block(title('Nouveau message.'), S.bloc),
+        block(title('Nouveau message'), S.bloc),
         block(panel(rows)),
         block(quoteBlock(m.message)),
       ].join('\n'),

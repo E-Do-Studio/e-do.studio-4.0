@@ -131,7 +131,7 @@ export function buildVEvents(input: ClientIcsInput): string[] {
           input.quoteTotal,
         ),
       )}`,
-      'LOCATION:E-Do Studio\\, Paris',
+      `LOCATION:${escapeText('E-do studio, Bâtiment 6.7, Parc d’activités Victor Hugo, 69 boulevard Victor Hugo, 93400 Saint-Ouen')}`,
       ...(method === 'PUBLISH'
         ? []
         : [
