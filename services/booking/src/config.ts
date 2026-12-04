@@ -12,6 +12,9 @@ const schema = z.object({
   // Clés d'API des appelants privés (etouch, admin), une par appelant :
   // `etouch:<secret>,admin:<secret>`. Le nom sert de `actor_source`.
   BOOKING_API_KEYS: z.string().min(1),
+  // URL publique du service : images des e-mails et flux .ics du bouton
+  // « Ajouter au calendrier ». À poser sur une instance de test.
+  PUBLIC_URL: z.string().url().default('https://booking.e-do.studio'),
   ALLOWED_ORIGINS: z
     .string()
     .default('https://e-do.studio,https://www.e-do.studio'),
@@ -70,6 +73,7 @@ export interface Config {
   port: number;
   databaseUrl: string;
   apiKeys: Map<string, string>;
+  publicUrl: string;
   allowedOrigins: string[];
   allowLocalOrigins: boolean;
   resendApiKey: string;
@@ -136,6 +140,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     port: e.PORT,
     databaseUrl: e.DATABASE_URL,
     apiKeys,
+    publicUrl: e.PUBLIC_URL.replace(/\/+$/, ''),
     allowedOrigins: list(e.ALLOWED_ORIGINS),
     allowLocalOrigins: e.ALLOW_LOCAL_ORIGINS,
     resendApiKey: e.RESEND_API_KEY,

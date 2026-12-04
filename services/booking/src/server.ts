@@ -68,6 +68,7 @@ async function acquireWorker(): Promise<void> {
     mailer: createResendMailer(config.resendApiKey, config.fromEmail),
     studioEmail: config.studioEmail,
     alertEmail: config.alertEmail,
+    publicUrl: config.publicUrl,
     hubspotToken: config.hubspotToken,
     supabase: config.supabase,
     log,
@@ -96,6 +97,9 @@ const app = createApp({
   geminiKey: config.geminiKey,
   zaiKey: config.zaiKey,
   turnstileSecret: config.turnstileSecret,
+  emailAssetsDir:
+    process.env.EMAIL_ASSETS_DIR ??
+    fileURLToPath(new URL('../assets/email', import.meta.url)),
   log,
 });
 const server = serve({ fetch: app.fetch, port: config.port }, (info) =>

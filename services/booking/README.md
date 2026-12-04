@@ -42,8 +42,8 @@ Privée (`Authorization: Bearer <clé>`, une clé par appelant) :
 - `GET /v1/bookings?updatedSince=&status=pending,confirmed&from=&to=&order=&limit=` : liste filtrée (synchro etouch). `order` : `updated_at.asc` (défaut), `created_at.desc`, `preferred_date.desc`.
 - `GET /v1/bookings/:id` et `GET /v1/bookings/by-reference/:ref` : réservation, lignes, devis, registre agenda, historique.
 - `POST /v1/bookings` : réservation saisie par le studio (`notifyClient`).
-- `POST /v1/bookings/:id/confirm` · `/cancel` · `/reschedule` · `/sessions/remove` · `/events` · `/resync`
-- `POST /v1/bookings/:id/notify` (`template`: `created` | `rescheduled` | `cancelled` | `updated`) : écrit au client après coup, avec les .ics des UID concernés.
+- `POST /v1/bookings/:id/confirm` (`notifyClient: true` envoie « C’est réservé » au client, avec l’invitation, et une copie au studio ; faux par défaut) · `/cancel` · `/reschedule` · `/sessions/remove` · `/events` · `/resync`
+- `POST /v1/bookings/:id/notify` (`template`: `created` | `confirmed` | `rescheduled` | `cancelled` | `updated`) : écrit au client après coup, avec les .ics des UID concernés.
 - Un 409 `slot_taken` renvoie `conflict: { plateau, date, fromHour, toHour }`.
 - `PUT|DELETE /v1/blocked-dates/:date`
 - `GET /v1/blocks?from=&to=` et `PUT|DELETE /v1/blocks/:externalId` : créneaux bloqués par le studio, sans client (fermeture, vacances, maintenance, plateaux gardés pour un client). `PUT` remplace le blocage entier : `{ reason, note?, lines: [{ plateauKey | null, date, fromMinute?, toMinute? }] }`, `plateauKey: null` = tout le studio, sans minutes = la journée. Il répond avec `overlaps`, les réservations actives recouvertes (elles restent). Le tunnel du site refuse un créneau bloqué en 409 `slot_taken`, `availability` et le chat le comptent comme occupé ; une réservation saisie par le studio passe.
@@ -56,6 +56,7 @@ Privée (`Authorization: Bearer <clé>`, une clé par appelant) :
 | Variable | |
 |---|---|
 | `DATABASE_URL` | Postgres du service |
+| `PUBLIC_URL` | URL publique du service (défaut `https://booking.e-do.studio`) : images des e-mails servies sous `/email/`, lien « Ajouter au calendrier » vers le flux .ics |
 | `BOOKING_API_KEYS` | `etouch:<secret>,admin:<secret>` (24 caractères min., `openssl rand -hex 24`) |
 | `ALLOWED_ORIGINS` | défaut `https://e-do.studio,https://www.e-do.studio` |
 | `ALLOW_LOCAL_ORIGINS` | `true` pour accepter localhost et le réseau privé (développement) ; `false` par défaut |
@@ -80,6 +81,12 @@ pnpm test        # Postgres réel en WASM (PGlite), Google et Resend simulés
 pnpm typecheck
 pnpm build       # dist/server.js, dist/import-supabase.js
 ```
+
+## E-mails
+
+Gabarits de l’identité de marque (fichier Figma « e-do.studio — Identité de marque », page 14 Emails), dans `src/email-templates.ts` : Demande reçue, C’est réservé (photo du plateau, bouton vers le flux .ics, « Préparer votre venue »), Créneau déplacé, Réservation annulée, Réservation mise à jour, Message reçu, et les copies au studio (catégorie « (Studio) », objets inchangés). Tableaux et styles en ligne, 600 px, mode sombre via `prefers-color-scheme`, empilement des lignes sous 480 px. Le symbole et les photos sont des PNG/JPEG de `assets/email/`, servis par le service (`GET /email/:file`, liste fermée) : Gmail et Outlook n’affichent pas le SVG. Aperçus : `node scripts/preview-emails.ts <dossier> <url publique>`.
+
+Les alertes restent en texte brut : elles servent à agir, pas à représenter la marque.
 
 ## Instance de test
 

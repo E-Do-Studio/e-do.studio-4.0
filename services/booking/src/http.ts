@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
@@ -33,6 +35,7 @@ import { handleChat } from './chat/chat.ts';
 import { invalidateKnowledge } from './chat/knowledge.ts';
 import { handleContact } from './contact/contact.ts';
 import { bookingFeed, studioFeed } from './ical-feed.ts';
+import { EMAIL_ASSETS } from './email-templates.ts';
 import { renderTunnelFailure } from './mailer.ts';
 import { captureServer, scrubbed, trackService } from './posthog.ts';
 import { hashIp, rateLimit } from './rate-limit.ts';
@@ -59,6 +62,8 @@ export interface AppDeps {
   geminiKey?: string;
   zaiKey?: string;
   turnstileSecret?: string;
+  /** Dossier des images des e-mails (symbole, photos des plateaux). */
+  emailAssetsDir?: string;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
 }
 
@@ -401,6 +406,21 @@ export function createApp(deps: AppDeps): Hono<Env> {
     });
   });
 
+  // Images des e-mails : une liste fermée, rien d'autre n'est lu sur le disque.
+  // Les messageries les mettent en cache de leur côté (proxy Gmail, Apple).
+  app.get('/email/:file', async (c) => {
+    const file = c.req.param('file');
+    if (!deps.emailAssetsDir || !(EMAIL_ASSETS as readonly string[]).includes(file)) {
+      return c.json({ error: 'not_found' }, 404);
+    }
+    const body = await readFile(path.join(deps.emailAssetsDir, file));
+    return c.body(body, 200, {
+      'Content-Type': file.endsWith('.png') ? 'image/png' : 'image/jpeg',
+      'Cache-Control': 'public, max-age=604800',
+      'Cross-Origin-Resource-Policy': 'cross-origin',
+    });
+  });
+
   // ─── Public : le site ────────────────────────────────────────────────────
 
   const pub = new Hono<Env>();
@@ -687,9 +707,18 @@ export function createApp(deps: AppDeps): Hono<Env> {
   priv.post('/bookings/:id/confirm', async (c) => {
     const id = uuid.parse(c.req.param('id'));
     const body = z
-      .object({ actor: z.string().max(200).nullish() })
+      .object({
+        actor: z.string().max(200).nullish(),
+        // « C'est réservé » au client (et copie au studio). Faux par défaut :
+        // un appelant qui prévenait déjà par /notify n'envoie pas deux fois.
+        notifyClient: z.boolean().default(false),
+        message: z.string().max(4000).nullish(),
+      })
       .parse(await c.req.json().catch(() => ({})));
-    await confirmBooking(db, id, actorOf(c, body.actor));
+    await confirmBooking(db, id, actorOf(c, body.actor), {
+      notifyClient: body.notifyClient,
+      message: body.message ?? null,
+    });
     await lifecycle('booking_confirmed', c, id);
     return c.json(await fullBooking(id));
   });
@@ -728,7 +757,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const id = uuid.parse(c.req.param('id'));
     const body = z
       .object({
-        template: z.enum(['created', 'rescheduled', 'cancelled', 'updated']),
+        template: z.enum(['created', 'confirmed', 'rescheduled', 'cancelled', 'updated']),
         message: z.string().max(4000).nullish(),
       })
       .parse(await c.req.json());

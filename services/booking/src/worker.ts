@@ -37,6 +37,8 @@ export interface WorkerDeps {
   mailer: Mailer;
   studioEmail: string;
   alertEmail: string;
+  /** URL publique du service (images des e-mails, flux .ics). */
+  publicUrl?: string;
   hubspotToken?: string;
   supabase?: SupabaseSource;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
@@ -123,6 +125,7 @@ export async function runJob(deps: WorkerDeps, job: Job): Promise<void> {
         deps.studioEmail,
         job.payload as unknown as EmailPayload,
         job,
+        deps.publicUrl,
       );
       trackService('booking_email_sent', {
         recipient: 'client',
@@ -138,6 +141,7 @@ export async function runJob(deps: WorkerDeps, job: Job): Promise<void> {
         deps.studioEmail,
         job.payload as unknown as EmailPayload,
         job.id,
+        deps.publicUrl,
       );
       trackService('booking_email_sent', {
         recipient: 'studio',
@@ -152,6 +156,7 @@ export async function runJob(deps: WorkerDeps, job: Job): Promise<void> {
         deps.studioEmail,
         job.payload as unknown as Parameters<typeof sendContactEmail>[2],
         job.id,
+        deps.publicUrl,
       );
       trackService('contact_email_sent', {
         recipient: job.payload.recipient,

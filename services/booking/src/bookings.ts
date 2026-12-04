@@ -290,7 +290,7 @@ async function scheduleCalendarSync(q: Queryable, bookingId: string) {
   });
 }
 
-export type EmailTemplate = 'created' | 'rescheduled' | 'cancelled' | 'updated';
+export type EmailTemplate = 'created' | 'confirmed' | 'rescheduled' | 'cancelled' | 'updated';
 
 export interface EmailPayload {
   bookingId: string;
@@ -638,6 +638,7 @@ export async function confirmBooking(
   db: Db,
   id: string,
   actor: Actor,
+  opts: { notifyClient?: boolean; message?: string | null } = {},
 ): Promise<BookingBundle> {
   await guarded(db, async (q) => {
     const { booking } = await mustLoad(q, id);
@@ -651,9 +652,23 @@ export async function confirmBooking(
     );
     await refreshBlocks(q, id);
     // TENTATIVE → CONFIRMED : l'événement change, son SEQUENCE aussi.
-    await updateRegistry(q, id, 'all');
+    const entries = await updateRegistry(q, id, 'all');
     await logEvent(q, id, 'confirmed', actor);
     await scheduleCalendarSync(q, id);
+    if (opts.notifyClient) {
+      // « C'est réservé », avec l'invitation au SEQUENCE confirmé.
+      await scheduleEmails(
+        q,
+        {
+          bookingId: id,
+          template: 'confirmed',
+          requestUids: entries.map((e) => e.uid),
+          cancelUids: [],
+          message: opts.message ?? null,
+        },
+        { client: true, studio: true },
+      );
+    }
   });
   return (await loadBundle(db, id)) as BookingBundle;
 }
