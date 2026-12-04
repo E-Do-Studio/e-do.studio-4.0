@@ -392,6 +392,25 @@ export async function createWebsiteBooking(
     // Un créneau que le studio a bloqué se refuse comme un créneau pris. Une
     // demande de devis (brouillon) ne retient aucun créneau : elle passe.
     if (status === 'pending') {
+      // Un jour fermé par le studio (blocked_dates) se refuse comme un créneau
+      // pris. Le tunnel le grisait déjà, rien ne le vérifiait à l'écriture.
+      const dates = [...new Set(resolved.map((r) => r.date).filter((d): d is string => !!d))];
+      if (dates.length > 0) {
+        const [closed] = await q.query<{ date: string }>(
+          'SELECT date::text AS date FROM blocked_dates WHERE date = ANY($1::date[]) ORDER BY date LIMIT 1',
+          [dates],
+        );
+        if (closed) {
+          const hit = resolved.find((r) => r.date === closed.date);
+          const from = hit?.arrivalHour ?? 0;
+          throw slotTaken({
+            plateau: hit?.s.plateauKey ?? '',
+            date: closed.date,
+            fromHour: from,
+            toHour: from + (hit?.s.hours ?? 0),
+          });
+        }
+      }
       for (const { s, date, arrivalHour } of resolved) {
         if (!date || arrivalHour == null || !s.hours) continue;
         const block = await blockOver(q, {

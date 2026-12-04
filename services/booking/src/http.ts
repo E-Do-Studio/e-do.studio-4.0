@@ -155,6 +155,7 @@ const simpleBookingSchema = z
         z.object({
           plateauKey: z.enum(SIMPLE_PLATEAUX),
           duration: z.enum(Object.keys(SIMPLE_DURATIONS) as [keyof typeof SIMPLE_DURATIONS]),
+          arrivalHour: hour.nullable().default(null),
         }),
       )
       .min(1)
@@ -170,6 +171,14 @@ const simpleBookingSchema = z
       ctx.addIssue({ code: 'custom', path: ['machines'], message: 'machine en double' });
     }
     input.machines.forEach((m, i) => {
+      // Une date fixe une réservation : chaque machine dit à quelle heure.
+      // Sans date, une heure ne voudrait rien dire.
+      if (input.date && m.arrivalHour == null) {
+        ctx.addIssue({ code: 'custom', path: ['machines', i, 'arrivalHour'], message: 'heure requise avec une date' });
+      }
+      if (!input.date && m.arrivalHour != null) {
+        ctx.addIssue({ code: 'custom', path: ['machines', i, 'arrivalHour'], message: 'heure sans date' });
+      }
       if (!durationFits(m.plateauKey, m.duration)) {
         ctx.addIssue({
           code: 'custom',
@@ -185,8 +194,18 @@ function parisToday(now = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(now);
 }
 
-/** Une date réelle (pas un 31 février), pas passée, à moins de deux ans. */
-function checkRequestDate(iso: string | null): void {
+/** L'heure qu'il est à Paris (0–23). */
+function parisHour(now = new Date()): number {
+  return Number(
+    new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Paris', hour: '2-digit', hourCycle: 'h23' }).format(now),
+  );
+}
+
+/**
+ * Une date réelle (pas un 31 février), pas passée, à moins de deux ans ; et
+ * aujourd'hui, aucune heure d'arrivée déjà passée.
+ */
+function checkRequestDate(iso: string | null, arrivalHours: (number | null)[] = []): void {
   if (!iso) return;
   const [y, m, d] = iso.split('-').map(Number);
   const parsed = new Date(Date.UTC(y, m - 1, d));
@@ -197,6 +216,9 @@ function checkRequestDate(iso: string | null): void {
   const limit = new Date(Date.UTC(ty + 2, tm - 1, td)).toISOString().slice(0, 10);
   if (!real || iso < today || iso > limit) {
     throw new DomainError(400, 'invalid_date', 'La date doit être aujourd’hui ou plus tard, à moins de deux ans.');
+  }
+  if (iso === today && arrivalHours.some((h) => h != null && h <= parisHour())) {
+    throw new DomainError(400, 'invalid_date', 'Cette heure est déjà passée.');
   }
 }
 
@@ -475,7 +497,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     return submitWebsiteBooking(c, input as CreateBookingInput, analyticsOf(raw));
   });
 
-  // Tunnel allégé du site 5.0 : plusieurs machines, une date, sans heure.
+  // Tunnel allégé du site 5.0 : plusieurs machines, une date, une heure par machine.
   // Même plafond par IP que /bookings, partagé : changer de route n'en donne
   // pas un second.
   pub.post('/booking-requests', async (c) => {
@@ -484,7 +506,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     }
     const raw = await c.req.json();
     const simple = simpleBookingSchema.parse(raw) as SimpleBookingInput;
-    checkRequestDate(simple.date);
+    checkRequestDate(simple.date, simple.machines.map((m) => m.arrivalHour ?? null));
     const input = fromSimpleBooking(simple);
     return submitWebsiteBooking(c, input, analyticsOf(raw), simpleQuote(input, simple.technician));
   });

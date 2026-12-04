@@ -93,9 +93,14 @@ export function recomputeQuote(input: CreateBookingInput) {
 //
 // Elle est traduite ici dans l'entrée du tunnel complet, puis passe par le
 // même chemin (createWebsiteBooking) : même table, même devis recalculé, même
-// file d'agenda et d'e-mails. Sans heure d'arrivée, c'est une demande
-// (référence EDO-, statut brouillon) : elle ne retient aucun créneau, le
-// studio fixe l'heure en confirmant.
+// file d'agenda et d'e-mails.
+//
+// Avec une date, chaque machine porte son heure d'arrivée : c'est une
+// réservation (EDO-R-, en attente) qui retient ses créneaux, refusée en 409
+// `slot_taken` si l'un chevauche une autre réservation, un blocage du studio
+// ou un jour fermé — la même garde que le tunnel complet. Sans date, c'est une
+// demande (EDO-, brouillon) qui ne retient rien : le studio fixe tout en
+// confirmant.
 
 export const SIMPLE_PLATEAUX = ['live', 'eclipse', 'horizontal', 'vertical', 'cyclorama'] as const;
 export type SimplePlateau = (typeof SIMPLE_PLATEAUX)[number];
@@ -128,7 +133,8 @@ export interface SimpleBookingInput {
     company: string;
     message: string;
   };
-  machines: { plateauKey: SimplePlateau; duration: SimpleDuration }[];
+  /** `arrivalHour` : heure pleine, requise avec une date, absente sans. */
+  machines: { plateauKey: SimplePlateau; duration: SimpleDuration; arrivalHour?: number | null }[];
   /** AAAA-MM-JJ, ou null : date à définir avec le studio. */
   date: string | null;
   technician: TechnicianChoice;
@@ -150,8 +156,9 @@ const isoToYmd = (iso: string) => {
 
 export function fromSimpleBooking(input: SimpleBookingInput): CreateBookingInput {
   const date = input.date ? isoToYmd(input.date) : null;
+  const timed = date !== null && input.machines.every((m) => m.arrivalHour != null);
   return {
-    mode: 'request',
+    mode: timed ? 'booking' : 'request',
     contact: {
       ...splitName(input.contact.name),
       email: input.contact.email,
@@ -168,7 +175,7 @@ export function fromSimpleBooking(input: SimpleBookingInput): CreateBookingInput
       plateauKey: m.plateauKey,
       ...SIMPLE_DURATIONS[m.duration],
       date,
-      arrivalHour: null,
+      arrivalHour: timed ? (m.arrivalHour ?? null) : null,
       productType: null,
       method: null,
       submethod: null,
@@ -181,7 +188,7 @@ export function fromSimpleBooking(input: SimpleBookingInput): CreateBookingInput
     })),
     quote: { rows: [], total: input.total ?? 0 },
     preferredDate: date,
-    arrivalHour: null,
+    arrivalHour: timed ? (input.machines[0]?.arrivalHour ?? null) : null,
   };
 }
 

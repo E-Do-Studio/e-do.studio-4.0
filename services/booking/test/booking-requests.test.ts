@@ -1,10 +1,11 @@
 // Demande simplifiée du site 5.0 : `POST /v1/public/booking-requests`.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { cancelBooking } from '../src/bookings.ts';
 import type { Db } from '../src/db.ts';
 import { createApp } from '../src/http.ts';
 import { createMemoryCalendar } from '../src/memory-calendar.ts';
 import { fromSimpleBooking, type SimpleBookingInput, simpleQuote, splitName } from '../src/quote.ts';
-import { deps, drain, FakeCalendar, FakeMailer, isoOf, futureYmd } from './fakes.ts';
+import { deps, drain, FakeCalendar, FakeMailer, futureYmd, isoOf, websiteInput } from './fakes.ts';
 import { createTestDb } from './pglite.ts';
 
 let db: Db;
@@ -34,8 +35,8 @@ function request(over: Partial<SimpleBookingInput> = {}): SimpleBookingInput {
       message: 'Shooting de la collection été.',
     },
     machines: [
-      { plateauKey: 'live', duration: 'day' },
-      { plateauKey: 'cyclorama', duration: 'h5' },
+      { plateauKey: 'live', duration: 'day', arrivalHour: 10 },
+      { plateauKey: 'cyclorama', duration: 'h5', arrivalHour: 9 },
     ],
     date: inDays(10),
     technician: 'fullDay',
@@ -53,18 +54,18 @@ const post = (body: unknown, headers: Record<string, string> = {}) =>
   });
 
 describe('demande simplifiée — contrat HTTP', () => {
-  it('crée une demande multi-machines et ne renvoie que la référence et le total', async () => {
+  it('crée une réservation multi-machines et ne renvoie que la référence et le total', async () => {
     const res = await post(request());
     expect(res.status).toBe(201);
     const body = await read(res);
     expect(Object.keys(body).sort()).toEqual(['reference', 'total']);
-    // Une demande, pas une réservation ferme : préfixe EDO- sans R ni Q.
-    expect(body.reference).toMatch(/^EDO-[A-Z2-9]{6}$/);
+    // Date et heures : une réservation ferme, comme le tunnel complet.
+    expect(body.reference).toMatch(/^EDO-R-[A-Z2-9]{6}$/);
     expect(body.total).toBe(2310);
     expect(res.headers.get('access-control-allow-origin')).toBe('https://site.example');
   });
 
-  it('écrit le client, une ligne par machine à la même date, sans heure, et le devis', async () => {
+  it('écrit le client, une ligne par machine à son heure, qui retient son créneau, et le devis', async () => {
     const date = inDays(12);
     const { reference } = await read(await post(request({ date })));
 
@@ -73,7 +74,7 @@ describe('demande simplifiée — contrat HTTP', () => {
       [reference],
     );
     expect(b).toMatchObject({
-      status: 'draft',
+      status: 'pending',
       source: 'website',
       client_name: 'Camille Durand',
       client_first_name: 'Camille',
@@ -85,7 +86,7 @@ describe('demande simplifiée — contrat HTTP', () => {
       client_billing_address: null,
       notes: 'Shooting de la collection été.',
       preferred_date: date,
-      arrival_hour: null,
+      arrival_hour: 10,
       total_estimate: 2310,
     });
 
@@ -102,9 +103,9 @@ describe('demande simplifiée — contrat HTTP', () => {
         hours: 5,
         cyclo_mode: 'halfH',
         session_date: date,
-        arrival_hour: null,
+        arrival_hour: 9,
         postprod_enabled: true,
-        blocks_slot: false,
+        blocks_slot: true,
       },
       {
         plateau_key: 'live',
@@ -112,9 +113,9 @@ describe('demande simplifiée — contrat HTTP', () => {
         hours: 8,
         cyclo_mode: null,
         session_date: date,
-        arrival_hour: null,
+        arrival_hour: 10,
         postprod_enabled: true,
-        blocks_slot: false,
+        blocks_slot: true,
       },
     ]);
 
@@ -131,17 +132,23 @@ describe('demande simplifiée — contrat HTTP', () => {
     ]);
   });
 
-  it('accepte une date à définir', async () => {
-    const res = await post(request({ date: null }));
+  it('sans date, une demande (EDO-, brouillon) qui ne retient aucun créneau', async () => {
+    const undated = request({
+      date: null,
+      machines: [{ plateauKey: 'eclipse', duration: 'day' }],
+      total: 990 + 540,
+    });
+    const res = await post(undated);
     expect(res.status).toBe(201);
-    const [b] = await db.query<{ preferred_date: string | null }>('SELECT preferred_date FROM bookings');
-    expect(b.preferred_date).toBeNull();
-  });
-
-  it('ne retient aucun créneau : deux demandes sur la même machine le même jour passent', async () => {
-    const same = request({ machines: [{ plateauKey: 'eclipse', duration: 'day' }], total: 990 + 540 });
-    expect((await post(same)).status).toBe(201);
-    expect((await post({ ...same, contact: { ...same.contact, email: 'autre@marque.fr' } })).status).toBe(201);
+    expect((await read(res)).reference).toMatch(/^EDO-[A-Z2-9]{6}$/);
+    expect((await post({ ...undated, contact: { ...undated.contact, email: 'autre@marque.fr' } })).status).toBe(201);
+    const rows = await db.query<{ status: string; preferred_date: string | null }>(
+      'SELECT status, preferred_date FROM bookings',
+    );
+    expect(rows).toEqual([
+      { status: 'draft', preferred_date: null },
+      { status: 'draft', preferred_date: null },
+    ]);
   });
 
   it.each([
@@ -151,6 +158,9 @@ describe('demande simplifiée — contrat HTTP', () => {
     ['aucune machine', { machines: [] }],
     ['une machine inconnue', { machines: [{ plateauKey: 'visite', duration: 'hour' }] }],
     ['un technicien inconnu', { technician: 'demi' }],
+    ['une date sans heure', { machines: [{ plateauKey: 'live', duration: 'hour' }] }],
+    ['une heure sans date', { date: null, machines: [{ plateauKey: 'live', duration: 'hour', arrivalHour: 11 }] }],
+    ['une heure impossible', { machines: [{ plateauKey: 'live', duration: 'hour', arrivalHour: 24 }] }],
   ])('400 sur %s', async (_label, over) => {
     const res = await post({ ...request(), ...over });
     expect(res.status).toBe(400);
@@ -179,10 +189,24 @@ describe('demande simplifiée — contrat HTTP', () => {
     expect(await read(res)).toMatchObject({ error: 'invalid_date' });
   });
 
+  it('400 outside_opening_hours sur un créneau qui sort des horaires', async () => {
+    // Une journée de 8 h ne tient qu'à 10 h (10 h–18 h) ; le cyclorama 10 h, qu'à 9 h.
+    for (const machines of [
+      [{ plateauKey: 'live', duration: 'day', arrivalHour: 11 }],
+      [{ plateauKey: 'vertical', duration: 'hour', arrivalHour: 9 }],
+      [{ plateauKey: 'cyclorama', duration: 'h10', arrivalHour: 10 }],
+    ] as SimpleBookingInput['machines'][]) {
+      const res = await post(request({ machines }));
+      expect(res.status).toBe(400);
+      expect(await read(res)).toMatchObject({ error: 'outside_opening_hours' });
+    }
+  });
+
   it("partage le plafond par IP du tunnel complet : changer de route n'en donne pas un second", async () => {
     const statuses: number[] = [];
     for (let i = 0; i < 11; i += 1) {
-      const base = request();
+      // Un jour différent à chaque fois : seul le plafond doit refuser.
+      const base = request({ date: inDays(20 + i) });
       const res = await post(
         { ...base, contact: { ...base.contact, email: `p${i}@x.fr` } },
         { 'X-Forwarded-For': '203.0.113.7' },
@@ -202,8 +226,76 @@ describe('demande simplifiée — contrat HTTP', () => {
   });
 });
 
+describe('demande simplifiée — conflits', () => {
+  const date = inDays(15);
+  const other = (email: string, machines: SimpleBookingInput['machines']) => {
+    const base = request({ date, machines });
+    return { ...base, contact: { ...base.contact, email } };
+  };
+
+  it('409 slot_taken, en nommant le créneau, quand une machine chevauche une autre réservation', async () => {
+    expect((await post(other('a@x.fr', [{ plateauKey: 'live', duration: 'halfDay', arrivalHour: 10 }]))).status).toBe(201);
+    const res = await post(
+      other('b@x.fr', [
+        { plateauKey: 'eclipse', duration: 'hour', arrivalHour: 10 },
+        { plateauKey: 'live', duration: 'hour', arrivalHour: 13 },
+      ]),
+    );
+    expect(res.status).toBe(409);
+    expect(await read(res)).toMatchObject({
+      error: 'slot_taken',
+      conflict: { plateau: 'live', date, fromHour: 10, toHour: 14 },
+    });
+    // Rien n'est écrit de la demande refusée, pas même la machine libre.
+    const [{ n }] = await db.query<{ n: number }>('SELECT count(*)::int AS n FROM bookings');
+    expect(n).toBe(1);
+  });
+
+  it('accepte la même machine juste après, et une autre machine à la même heure', async () => {
+    expect((await post(other('a@x.fr', [{ plateauKey: 'live', duration: 'halfDay', arrivalHour: 10 }]))).status).toBe(201);
+    expect((await post(other('b@x.fr', [{ plateauKey: 'live', duration: 'halfDay', arrivalHour: 14 }]))).status).toBe(201);
+    expect((await post(other('c@x.fr', [{ plateauKey: 'eclipse', duration: 'halfDay', arrivalHour: 10 }]))).status).toBe(201);
+  });
+
+  it('une réservation du tunnel complet bloque aussi la demande allégée', async () => {
+    const full = await app.request('/v1/public/bookings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://site.example' },
+      body: JSON.stringify(websiteInput([{ plateauKey: 'vertical', days: 15, hour: 12, hours: 2 }])),
+    });
+    expect(full.status).toBe(201);
+    const res = await post(other('b@x.fr', [{ plateauKey: 'vertical', duration: 'hour', arrivalHour: 13 }]));
+    expect(res.status).toBe(409);
+  });
+
+  it('409 sur un créneau bloqué par le studio', async () => {
+    await db.query(
+      `INSERT INTO slot_blocks (external_id, plateau_key, block_date, from_minute, to_minute, reason)
+       VALUES ('maintenance-1', 'horizontal', $1, 840, 1080, 'maintenance')`,
+      [date],
+    );
+    const res = await post(other('b@x.fr', [{ plateauKey: 'horizontal', duration: 'halfDay', arrivalHour: 12 }]));
+    expect(res.status).toBe(409);
+    expect(await read(res)).toMatchObject({ conflict: { plateau: 'horizontal', fromHour: 14, toHour: 18 } });
+  });
+
+  it('409 sur un jour fermé par le studio', async () => {
+    await db.query(`INSERT INTO blocked_dates (date, reason) VALUES ($1, 'fermeture')`, [date]);
+    const res = await post(other('b@x.fr', [{ plateauKey: 'eclipse', duration: 'hour', arrivalHour: 11 }]));
+    expect(res.status).toBe(409);
+    expect(await read(res)).toMatchObject({ error: 'slot_taken', conflict: { date } });
+  });
+
+  it('une réservation annulée libère son créneau', async () => {
+    await post(other('a@x.fr', [{ plateauKey: 'live', duration: 'hour', arrivalHour: 15 }]));
+    const [{ id }] = await db.query<{ id: string }>('SELECT id FROM bookings');
+    await cancelBooking(db, id, { name: 'studio', source: 'etouch' }, { notifyClient: false });
+    expect((await post(other('b@x.fr', [{ plateauKey: 'live', duration: 'hour', arrivalHour: 15 }]))).status).toBe(201);
+  });
+});
+
 describe('demande simplifiée — de bout en bout', () => {
-  it("écrit au client et au studio, et pose une journée entière par machine dans l'agenda", async () => {
+  it("écrit au client et au studio, et pose chaque machine à son heure dans l'agenda", async () => {
     const date = inDays(9);
     const { reference } = await read(await post(request({ date })));
     const calendar = new FakeCalendar();
@@ -216,9 +308,8 @@ describe('demande simplifiée — de bout en bout', () => {
     expect(client?.subject).toContain(reference);
     expect(client?.html).toContain('Votre demande de réservation est enregistrée');
 
-    const events = [...calendar.events.values()];
-    expect(events).toHaveLength(2);
-    for (const e of events) expect(e.start).toEqual({ date });
+    const starts = [...calendar.events.values()].map((e) => e.start?.dateTime?.slice(0, 16)).sort();
+    expect(starts).toEqual([`${date}T09:00`, `${date}T10:00`]);
   });
 
   it("l'agenda en mémoire d'une instance de test se comporte comme Google pour la synchro", async () => {
@@ -240,7 +331,8 @@ describe('demande simplifiée — traduction', () => {
 
   it('chiffre chaque durée comme le site, technicien compris', () => {
     const total = (machines: SimpleBookingInput['machines'], technician: SimpleBookingInput['technician']) =>
-      simpleQuote(fromSimpleBooking(request({ machines, technician, postProduction: false })), technician).total;
+      simpleQuote(fromSimpleBooking(request({ date: null, machines, technician, postProduction: false })), technician)
+        .total;
     expect(total([{ plateauKey: 'live', duration: 'hour' }], 'none')).toBe(185);
     expect(total([{ plateauKey: 'eclipse', duration: 'halfDay' }], 'hour')).toBe(560 + 67.5);
     expect(total([{ plateauKey: 'horizontal', duration: 'day' }], 'none')).toBe(740);
