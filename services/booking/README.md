@@ -29,7 +29,9 @@ pilotables. Si la v31 utilisait d'autres ids, la réconciliation reprend les
 Publique (CORS limité à `ALLOWED_ORIGINS`, débit limité par IP — la dernière adresse de `X-Forwarded-For`, celle qu'ajoute Traefik —, réservations plafonnées à 5 par adresse e-mail et par jour et à 40 par heure pour tout le site, corps limité à 1 Mo) :
 
 - `POST /v1/public/bookings` : tunnel du site. Le devis est recalculé avec `src/lib/booking-engine.ts`. Réponses : `{ reference, total }` (201), 409 `slot_taken`, 400.
+- `POST /v1/public/booking-requests` : tunnel allégé du site 5.0. `{ contact: { name, email, phone, company, message? }, machines: [{ plateauKey, duration, arrivalHour }], date: "AAAA-MM-JJ" | null, technician: "none" | "hour" | "fullDay", postProduction, total? }`. Plusieurs machines (une fois chacune), une durée par machine (`hour` / `halfDay` / `day`, le cyclorama `h5` / `h10`) et **une heure d'arrivée par machine**, requise dès qu'il y a une date. Avec une date, c'est une réservation (`EDO-R-`, en attente) qui retient chaque créneau : 409 `slot_taken` avec `conflict` si l'un chevauche une réservation active, un blocage du studio ou un jour fermé, et rien n'est écrit ; 400 `outside_opening_hours` hors horaires. Sans date, une demande (`EDO-`, brouillon) qui ne retient rien. Même chemin que `/bookings` : devis recalculé — plus une ligne technicien pour toute la demande, 67,50 € × 1 h ou × 8 h —, agenda, e-mails, plafonds (celui par IP partagé avec `/bookings`). 400 `invalid_date` : date passée, inexistante, à plus de deux ans, ou heure déjà passée aujourd'hui.
 - `GET /v1/public/availability?plateau=&from=&to=` : occupation et jours bloqués, sans aucune donnée client.
+- Toute réservation ferme du site (`/bookings` comme `/booking-requests`) est refusée en 409 sur un jour de `blocked_dates` : le tunnel le grisait, rien ne le vérifiait à l'écriture.
 - `POST /v1/public/booking-failures` : échec du tunnel côté navigateur, alerte critique immédiate.
 - `POST /v1/public/contact` : formulaire de contact (anti-spam, Turnstile si `TURNSTILE_SECRET_KEY`, 5 messages / 10 min et 15 / jour par IP). Les deux e-mails et HubSpot partent par la file.
 - `POST /v1/public/chat` : l'assistant du site (code repris de `supabase/functions/chat`). Base de connaissances en mémoire (cosinus), disponibilités sans aucune donnée client, brouillon de réservation jamais écrit.
@@ -40,8 +42,8 @@ Privée (`Authorization: Bearer <clé>`, une clé par appelant) :
 - `GET /v1/bookings?updatedSince=&status=pending,confirmed&from=&to=&order=&limit=` : liste filtrée (synchro etouch). `order` : `updated_at.asc` (défaut), `created_at.desc`, `preferred_date.desc`.
 - `GET /v1/bookings/:id` et `GET /v1/bookings/by-reference/:ref` : réservation, lignes, devis, registre agenda, historique.
 - `POST /v1/bookings` : réservation saisie par le studio (`notifyClient`).
-- `POST /v1/bookings/:id/confirm` · `/cancel` · `/reschedule` · `/sessions/remove` · `/events` · `/resync`
-- `POST /v1/bookings/:id/notify` (`template`: `created` | `rescheduled` | `cancelled` | `updated`) : écrit au client après coup, avec les .ics des UID concernés.
+- `POST /v1/bookings/:id/confirm` (`notifyClient: true` envoie « C’est réservé » au client, avec l’invitation, et une copie au studio ; faux par défaut) · `/cancel` · `/reschedule` · `/sessions/remove` · `/events` · `/resync`
+- `POST /v1/bookings/:id/notify` (`template`: `created` | `confirmed` | `rescheduled` | `cancelled` | `updated`) : écrit au client après coup, avec les .ics des UID concernés.
 - Un 409 `slot_taken` renvoie `conflict: { plateau, date, fromHour, toHour }`.
 - `PUT|DELETE /v1/blocked-dates/:date`
 - `GET /v1/blocks?from=&to=` et `PUT|DELETE /v1/blocks/:externalId` : créneaux bloqués par le studio, sans client (fermeture, vacances, maintenance, plateaux gardés pour un client). `PUT` remplace le blocage entier : `{ reason, note?, lines: [{ plateauKey | null, date, fromMinute?, toMinute? }] }`, `plateauKey: null` = tout le studio, sans minutes = la journée. Il répond avec `overlaps`, les réservations actives recouvertes (elles restent). Le tunnel du site refuse un créneau bloqué en 409 `slot_taken`, `availability` et le chat le comptent comme occupé ; une réservation saisie par le studio passe.
@@ -54,11 +56,14 @@ Privée (`Authorization: Bearer <clé>`, une clé par appelant) :
 | Variable | |
 |---|---|
 | `DATABASE_URL` | Postgres du service |
+| `PUBLIC_URL` | URL publique du service (défaut `https://booking.e-do.studio`) : images des e-mails servies sous `/email/`, lien « Ajouter au calendrier » vers le flux .ics |
 | `BOOKING_API_KEYS` | `etouch:<secret>,admin:<secret>` (24 caractères min., `openssl rand -hex 24`) |
 | `ALLOWED_ORIGINS` | défaut `https://e-do.studio,https://www.e-do.studio` |
 | `ALLOW_LOCAL_ORIGINS` | `true` pour accepter localhost et le réseau privé (développement) ; `false` par défaut |
 | `RESEND_API_KEY`, `RESEND_FROM_EMAIL` | envoi des e-mails |
 | `STUDIO_EMAIL`, `ALERT_EMAIL` | copie studio et destinataire des alertes (défaut : `contact@e-do.studio`) |
+| `EMAIL_ALLOWLIST` | instance de test : seuls ces destinataires reçoivent un e-mail (`theo@e-do.studio`), le reste est retenu et journalisé ; vide par défaut |
+| `CALENDAR_DRIVER` | `google` (défaut) ou `memory` : agenda en mémoire, rien n'est écrit chez Google. **Instance de test uniquement** ; les variables `GOOGLE_*` ne sont alors plus lues |
 | `GOOGLE_CALENDAR_ID` | agenda du studio |
 | `GOOGLE_SERVICE_ACCOUNT_JSON` | compte de service avec qui l'agenda est partagé (« Modifier les événements »)… |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` | …ou jeton OAuth du compte propriétaire |
@@ -77,6 +82,18 @@ pnpm test        # Postgres réel en WASM (PGlite), Google et Resend simulés
 pnpm typecheck
 pnpm build       # dist/server.js, dist/import-supabase.js
 ```
+
+## E-mails
+
+Gabarits de l’identité de marque (fichier Figma « e-do.studio — Identité de marque », page 14 Emails), dans `src/email-templates.ts` : Demande reçue, C’est réservé (photo du plateau, bouton vers le flux .ics, « Préparer votre venue »), Créneau déplacé, Réservation annulée, Réservation mise à jour, Message reçu, et les copies au studio (catégorie « (Studio) », objets inchangés). Tableaux et styles en ligne, 600 px, mode sombre via `prefers-color-scheme`, empilement des lignes sous 480 px. Le symbole et les photos sont des PNG/JPEG de `assets/email/`, servis par le service (`GET /email/:file`, liste fermée) : Gmail et Outlook n’affichent pas le SVG. Aperçus : `node scripts/preview-emails.ts <dossier> <url publique>`.
+
+**Rappel la veille** (« À demain, 9 h » : jour et heure d’arrivée, adresse, téléphone du jour, bouton Itinéraire) : le planificateur le programme à partir de 17 h, heure de Paris, pour chaque réservation **confirmée** qui a une séance le lendemain, une fois par réservation et par jour de séance (table `booking_reminders`). Relu au moment de l’envoi : annulée, repassée en attente ou déplacée entre-temps, elle ne reçoit rien. Pas de copie au studio.
+
+Les alertes restent en texte brut : elles servent à agir, pas à représenter la marque.
+
+## Instance de test
+
+Même image, sa propre base, et rien qui touche le monde réel : `CALENDAR_DRIVER=memory`, pas de `HUBSPOT_PRIVATE_APP_TOKEN` ni de `POSTHOG_PROJECT_TOKEN`, `STUDIO_EMAIL` et `ALERT_EMAIL` vers une personne de l'équipe, `ALLOWED_ORIGINS` limité au site de test. `EMAIL_ALLOWLIST` limite les envois à l'équipe : un client saisi par erreur, ou une adresse « + » que la réception Hostinger renverrait vers `contact@`, ne reçoit rien.
 
 ## Déploiement Coolify
 

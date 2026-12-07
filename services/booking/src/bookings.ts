@@ -16,6 +16,7 @@ import {
   dateToIso,
   firstSessionOutsideHours,
   generateReference,
+  type QuoteResult,
   recomputeQuote,
   referencePrefix,
 } from './quote.ts';
@@ -289,7 +290,7 @@ async function scheduleCalendarSync(q: Queryable, bookingId: string) {
   });
 }
 
-export type EmailTemplate = 'created' | 'rescheduled' | 'cancelled' | 'updated';
+export type EmailTemplate = 'created' | 'confirmed' | 'rescheduled' | 'cancelled' | 'updated';
 
 export interface EmailPayload {
   bookingId: string;
@@ -361,6 +362,9 @@ const isActive = (status: BookingStatus) => ACTIVE_STATUSES.includes(status);
 export async function createWebsiteBooking(
   db: Db,
   input: CreateBookingInput,
+  // Devis déjà recalculé par l'appelant (demande simplifiée, qui ajoute le
+  // technicien) ; à défaut, celui du moteur.
+  quote?: QuoteResult,
 ): Promise<{ id: string; reference: string; total: number; clientTotal: number }> {
   const fallbackDate = input.preferredDate ? dateToIso(input.preferredDate) : null;
   const resolved = input.sessions.map((s) => ({
@@ -376,7 +380,7 @@ export async function createWebsiteBooking(
     );
   }
 
-  const breakdown = recomputeQuote(input);
+  const breakdown = quote ?? recomputeQuote(input);
   const reference = generateReference(referencePrefix(input.mode));
   const quoteRef =
     input.mode === 'booking' ? generateReference('EDO-Q-') : reference;
@@ -388,6 +392,25 @@ export async function createWebsiteBooking(
     // Un créneau que le studio a bloqué se refuse comme un créneau pris. Une
     // demande de devis (brouillon) ne retient aucun créneau : elle passe.
     if (status === 'pending') {
+      // Un jour fermé par le studio (blocked_dates) se refuse comme un créneau
+      // pris. Le tunnel le grisait déjà, rien ne le vérifiait à l'écriture.
+      const dates = [...new Set(resolved.map((r) => r.date).filter((d): d is string => !!d))];
+      if (dates.length > 0) {
+        const [closed] = await q.query<{ date: string }>(
+          'SELECT date::text AS date FROM blocked_dates WHERE date = ANY($1::date[]) ORDER BY date LIMIT 1',
+          [dates],
+        );
+        if (closed) {
+          const hit = resolved.find((r) => r.date === closed.date);
+          const from = hit?.arrivalHour ?? 0;
+          throw slotTaken({
+            plateau: hit?.s.plateauKey ?? '',
+            date: closed.date,
+            fromHour: from,
+            toHour: from + (hit?.s.hours ?? 0),
+          });
+        }
+      }
       for (const { s, date, arrivalHour } of resolved) {
         if (!date || arrivalHour == null || !s.hours) continue;
         const block = await blockOver(q, {
@@ -615,6 +638,7 @@ export async function confirmBooking(
   db: Db,
   id: string,
   actor: Actor,
+  opts: { notifyClient?: boolean; message?: string | null } = {},
 ): Promise<BookingBundle> {
   await guarded(db, async (q) => {
     const { booking } = await mustLoad(q, id);
@@ -628,9 +652,23 @@ export async function confirmBooking(
     );
     await refreshBlocks(q, id);
     // TENTATIVE → CONFIRMED : l'événement change, son SEQUENCE aussi.
-    await updateRegistry(q, id, 'all');
+    const entries = await updateRegistry(q, id, 'all');
     await logEvent(q, id, 'confirmed', actor);
     await scheduleCalendarSync(q, id);
+    if (opts.notifyClient) {
+      // « C'est réservé », avec l'invitation au SEQUENCE confirmé.
+      await scheduleEmails(
+        q,
+        {
+          bookingId: id,
+          template: 'confirmed',
+          requestUids: entries.map((e) => e.uid),
+          cancelUids: [],
+          message: opts.message ?? null,
+        },
+        { client: true, studio: true },
+      );
+    }
   });
   return (await loadBundle(db, id)) as BookingBundle;
 }
