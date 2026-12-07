@@ -80,8 +80,34 @@ export function startPostHog(): void {
   });
 }
 
+// Test A/B 4.0 / 5.0 (ab-split.mjs à la racine). Le serveur range le visiteur
+// dans une cohorte, notée dans le cookie `edo_site`. L'exposition de
+// l'expérience PostHog est un `$pageview` portant `$feature/site-v5` : seul un
+// visiteur réellement réparti le reçoit, jamais un robot ni un visiteur
+// arrivé avant le lancement.
+const AB_PROPERTY = '$feature/site-v5';
+const SITE_VERSION = '4.0';
+
+function abCohort(): string | null {
+  const match = /(?:^|;\s*)edo_site=(v4|v5)(?:;|$)/.exec(document.cookie);
+  return match ? match[1] : null;
+}
+
 function initPostHog(posthog: PostHog, token: string): void {
+  // Lu une fois : la cohorte ne change pas pendant la vie d'une page.
+  const cohort = abCohort();
   posthog.init(token, {
+    // Dernier mot sur chaque événement, premier pageview compris. La
+    // propriété A/B ne vient que du cookie : une fois le flag de l'expérience
+    // créé, le SDK y joindrait sinon sa propre évaluation, sans rapport avec
+    // la version réellement servie.
+    before_send: (event) => {
+      if (!event) return event;
+      event.properties.site_version = SITE_VERSION;
+      if (cohort === 'v4') event.properties[AB_PROPERTY] = 'control';
+      else delete event.properties[AB_PROPERTY];
+      return event;
+    },
     api_host: API_HOST,
     ui_host: 'https://eu.posthog.com',
     defaults: '2026-05-30',

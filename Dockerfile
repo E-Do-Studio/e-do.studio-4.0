@@ -33,6 +33,6 @@ RUN corepack enable && corepack prepare pnpm@10.33.0 --activate
 COPY package.json pnpm-lock.yaml ./
 RUN pnpm install --prod --frozen-lockfile && pnpm store prune
 COPY --from=build /app/dist ./dist
-COPY server.mjs ./
+COPY server.mjs ab-split.mjs ./
 EXPOSE 3000
 CMD ["node", "server.mjs"]

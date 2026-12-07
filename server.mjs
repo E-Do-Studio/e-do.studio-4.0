@@ -14,6 +14,7 @@ import { stat } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { Readable } from 'node:stream';
 
+import { createAbSplit } from './ab-split.mjs';
 import handler from './dist/server/server.js';
 
 // Selon l'entrée serveur, Start exporte soit le handler directement (entrée
@@ -23,6 +24,13 @@ const fetchHandler =
   typeof handler === 'function' ? handler : handler.fetch.bind(handler);
 
 const PORT = Number(process.env.PORT) || 3000;
+
+// Test A/B 4.0 / 5.0 (ab-split.mjs). Coupé tant que AB_V5_ORIGIN est vide.
+const abSplit = createAbSplit({
+  origin: process.env.AB_V5_ORIGIN?.trim(),
+  share: process.env.AB_V5_SHARE ?? 50,
+  secret: process.env.AB_PROXY_SECRET?.trim(),
+});
 
 // Même jeton public que le bundle client (il y est déjà exposé) : le passer au
 // runtime ne révèle rien. Sans lui, une page qui plante au rendu ne laissait
@@ -133,6 +141,18 @@ const server = createServer(async (req, res) => {
       return;
     }
 
+    // Avant tout le reste : les assets et les pages de la cohorte 5.0 viennent
+    // du Worker, y compris ceux dont le chemin existe aussi ici (/assets/…).
+    if (abSplit) {
+      const ab = abSplit.cohort(req);
+      if (ab.site === 'v5') {
+        abSplit.proxy(req, res, ab, (error) => fail(res, req.url, error));
+        return;
+      }
+      if (ab.setCookie) res.setHeader('Set-Cookie', ab.setCookie);
+      res.setHeader('Vary', 'Cookie');
+    }
+
     const { pathname } = new URL(req.url, 'http://localhost');
 
     const filePath = await resolveStatic(pathname);
@@ -212,4 +232,9 @@ process.on('unhandledRejection', (reason) => {
 
 server.listen(PORT, () => {
   console.log(`[server] SSR à l'écoute sur :${PORT}`);
+  if (abSplit) {
+    console.log(
+      `[server] test A/B actif : ${abSplit.share} % vers ${abSplit.origin}`,
+    );
+  }
 });
