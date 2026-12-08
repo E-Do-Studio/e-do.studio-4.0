@@ -26,11 +26,15 @@ afterEach(async () => {
   await db.close();
 });
 
-async function book(machines: Parameters<typeof fromSimpleBooking>[0]['machines'], technician: 'none' | 'hour' | 'fullDay' = 'hour') {
+async function book(
+  machines: Parameters<typeof fromSimpleBooking>[0]['machines'],
+  technician: 'none' | 'hour' | 'fullDay' = 'hour',
+  date: string | null = isoOf(futureYmd(12)),
+) {
   const input = fromSimpleBooking({
     contact: { name: 'Camille Durand', email: 'camille@marque.fr', phone: '06 12 34 56 78', company: 'Marque & Fils', message: '<b>20 looks</b>' },
     machines,
-    date: isoOf(futureYmd(12)),
+    date,
     technician,
     postProduction: true,
   });
@@ -46,7 +50,7 @@ describe('récapitulatif', () => {
       'Référence', 'Plateau', 'Date', 'Arrivée', 'Durée', 'Technicien', 'Post-production', 'Estimation',
     ]);
     const confirmed = bookingRows(bundle, 'confirmee');
-    expect(labels(confirmed)).toEqual(['Référence', 'Plateau', 'Date', 'Horaires', 'Technicien', 'Total']);
+    expect(labels(confirmed)).toEqual(['Référence', 'Plateau', 'Date', 'Horaires', 'Technicien', 'Post-production', 'Total']);
     expect(confirmed.find(([l]) => l === 'Horaires')?.[1]).toBe('10h–14h');
     expect(confirmed.find(([l]) => l === 'Technicien')?.[1]).toBe('Oui, 1\u202fh de prise en main');
     expect(confirmed.find(([l]) => l === 'Total')?.[1]).toBe('687,50\u202f€ HT');
@@ -79,10 +83,23 @@ describe('récapitulatif', () => {
 });
 
 describe('gabarits', () => {
-  it('« Demande reçue » : objet, préheader, prénom, images servies par le service', async () => {
+  it('une réservation avec date reçoit « C’est réservé » dès sa création', async () => {
     const { bundle } = await book([{ plateauKey: 'eclipse', duration: 'hour', arrivalHour: 11 }]);
+    expect(bundle.booking.status).toBe('pending');
     const { subject, html } = renderClientEmail('created', bundle, ctx);
-    expect(subject).toMatch(/^Demande reçue\u202f: Eclipse, \d+ \S+$/);
+    expect(subject).toMatch(/^C’est réservé\u202f: Eclipse, \d+ \S+$/);
+    expect(html).toContain('Votre créneau est confirmé.');
+    expect(html).not.toMatch(/Demande reçue|Rien n’est réservé|Confirmation à suivre/);
+    const studio = renderStudioEmail('created', bundle, ctx, 'Nouvelle réservation');
+    expect(studio.html).toContain(`Réservée. Référence ${bundle.booking.reference}.`);
+    expect(studio.html).not.toContain('En attente de confirmation');
+  });
+
+  it('« Demande reçue » sans date : objet, préheader, prénom, images servies par le service', async () => {
+    const { bundle } = await book([{ plateauKey: 'eclipse', duration: 'hour', arrivalHour: null }], 'hour', null);
+    expect(bundle.booking.status).toBe('draft');
+    const { subject, html } = renderClientEmail('created', bundle, ctx);
+    expect(subject).toBe('Demande reçue\u202f: Eclipse');
     expect(html).toContain(`Référence ${bundle.booking.reference}. Confirmation à suivre.`);
     expect(html).toContain('Bonjour Camille,');
     expect(html).toContain('https://booking.example/email/symbole-noir.png');
