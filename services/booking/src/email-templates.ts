@@ -333,6 +333,14 @@ ${footer(opts.mention)}
 const addressRow: Row = ['Adresse', `${esc(STUDIO.building)}<br>${esc(STUDIO.street)}`, { html: true }];
 
 /**
+ * Une réservation avec date est faite dès sa création : le créneau est
+ * retenu (`pending`), le studio n'a rien à valider. Seule une demande sans
+ * date (`draft`) attend l'équipe.
+ */
+export const isReserved = (b: { status: string }) =>
+  b.status === 'pending' || b.status === 'confirmed';
+
+/**
  * Les Lignes du récapitulatif. Une machine : Plateau, Date, Arrivée, Durée
  * (ou Horaires une fois confirmée). Plusieurs : Date si commune, puis une
  * ligne par machine (« 02 Eclipse » : « 1 heure, 11h–12h »).
@@ -370,8 +378,9 @@ export function bookingRows(bundle: BookingBundle, mode: 'demande' | 'confirmee'
   }
 
   rows.push(['Technicien', technicianOf(quote?.rows ?? [])]);
-  if (mode === 'demande') {
-    rows.push(['Post-production', sessions.some((s) => s.postprod_enabled) ? 'Oui, chiffrée sur devis' : 'Non']);
+  const postprod = sessions.some((s) => s.postprod_enabled);
+  if (mode === 'demande' || postprod) {
+    rows.push(['Post-production', postprod ? 'Oui, chiffrée sur devis' : 'Non']);
   }
   const total = booking.total_estimate ?? quote?.total ?? null;
   rows.push([mode === 'confirmee' ? 'Total' : 'Estimation', total ? euro(Number(total)) : 'Sur devis']);
@@ -396,7 +405,8 @@ export function renderClientEmail(
   const question = block(p(`Une question${NB}? Répondez simplement à cet email.`, 'secondaire'));
   const mention = 'Vous recevez cet email à la suite de votre demande sur e-do.studio.';
 
-  if (template === 'confirmed') {
+  // Une réservation avec date reçoit « C’est réservé » dès sa création.
+  if (template === 'confirmed' || (template === 'created' && isReserved(b))) {
     const first = bundle.sessions[0];
     const range = first ? hoursRange(first) : null;
     const subject = `C’est réservé${NB}: ${subjectSlot(bundle)}`;
@@ -428,6 +438,7 @@ export function renderClientEmail(
     };
   }
 
+  // Demande sans date : rien n'est retenu tant que l'équipe n'a pas fixé le créneau.
   if (template === 'created') {
     const subject = `Demande reçue${NB}: ${subjectSlot(bundle)}`;
     return {
@@ -442,7 +453,7 @@ export function renderClientEmail(
           block(title('Demande reçue'), S.bloc),
           block(intro(
             greeting(b),
-            `Merci pour votre demande. Nous vérifions la disponibilité ${several ? 'des plateaux' : 'du plateau'} et revenons vers vous pour confirmer ${several ? 'les créneaux' : 'le créneau'}. Rien n’est réservé tant que vous n’avez pas reçu cette confirmation.`,
+            `Merci pour votre demande. Nous revenons vers vous pour fixer la date et réserver ${several ? 'les plateaux' : 'le plateau'}.`,
           )),
           block(panel(bookingRows(bundle, 'demande'))),
           question,
@@ -484,7 +495,7 @@ export function renderClientEmail(
         block(title(copy.title), S.bloc),
         block(intro(greeting(b), copy.text)),
         studioNote,
-        block(panel(bookingRows(bundle, b.status === 'confirmed' ? 'confirmee' : 'demande'))),
+        block(panel(bookingRows(bundle, isReserved(b) ? 'confirmee' : 'demande'))),
         template === 'cancelled'
           ? block(p(`Pour une autre date${NB}: ${link(STUDIO.phone, STUDIO.phoneHref, 'secondaire')}.`, 'secondaire'))
           : question,
@@ -580,7 +591,7 @@ export function renderStudioEmail(
     ...(b.client_siren ? ([['SIREN', b.client_siren]] as Row[]) : []),
     ...(b.client_billing_address ? ([['Facturation', b.client_billing_address]] as Row[]) : []),
   ];
-  const statusLabel = { draft: 'Demande sans créneau', pending: 'En attente de confirmation', confirmed: 'Confirmée', cancelled: 'Annulée' }[b.status];
+  const statusLabel = { draft: 'Demande sans créneau', pending: 'Réservée', confirmed: 'Confirmée', cancelled: 'Annulée' }[b.status];
   const quote: Row[] = (bundle.quote?.rows ?? []).map((r) => [
     quoteLabel(r.lbl),
     r.onReq ? 'Sur demande' : euro(r.amt),
@@ -596,13 +607,13 @@ export function renderStudioEmail(
       ctx,
       mention: 'Copie interne du service de réservation. Répondre écrit directement au client.',
       body: [
-        block(title(STUDIO_TITLE[template]), S.bloc),
+        block(title(template === 'created' && isReserved(b) ? 'Nouvelle réservation' : STUDIO_TITLE[template]), S.bloc),
         block(p(esc(`${statusLabel}. Référence ${b.reference}.`))),
         message ? block(subtitle('Message envoyé au client')) + block(quoteBlock(message), 16) : '',
         block(subtitle('Client')),
         block(panel(client), 16),
         block(subtitle('Réservation')),
-        block(panel(bookingRows(bundle, b.status === 'confirmed' ? 'confirmee' : 'demande')), 16),
+        block(panel(bookingRows(bundle, isReserved(b) ? 'confirmee' : 'demande')), 16),
         b.notes ? block(subtitle('Message du client')) + block(quoteBlock(b.notes), 16) : '',
         quote.length ? block(subtitle('Devis')) + block(panel(quote), 16) : '',
       ].join('\n'),

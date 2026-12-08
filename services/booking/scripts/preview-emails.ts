@@ -101,6 +101,11 @@ several.quote = {
   total: 1337.5,
 };
 const confirmed = { ...one, booking: { ...one.booking, status: 'confirmed' as const } };
+const withoutDate = {
+  ...one,
+  booking: { ...one.booking, status: 'draft' as const, reference: 'EDO-7K2M9Q', preferred_date: null },
+  sessions: one.sessions.map((s) => ({ ...s, session_date: null, arrival_hour: null })),
+};
 const contact = {
   nom: 'Camille Durand',
   email: 'camille@marque.fr',
@@ -110,15 +115,16 @@ const contact = {
 };
 
 const emails = {
-  '01-demande-recue': renderClientEmail('created', one, ctx),
-  '01b-demande-recue-plusieurs-plateaux': renderClientEmail('created', several, ctx),
+  '01-reservation-faite': renderClientEmail('created', one, ctx),
+  '01b-reservation-faite-plusieurs-plateaux': renderClientEmail('created', several, ctx),
+  '01c-demande-sans-date': renderClientEmail('created', withoutDate, ctx),
   '02-reservation-confirmee': renderClientEmail('confirmed', confirmed, ctx),
   '02b-rappel-la-veille': renderReminderEmail(confirmed, '2027-03-12', ctx),
   '03-creneau-deplace': renderClientEmail('rescheduled', confirmed, ctx, 'Le plateau Live est en maintenance le matin, nous vous proposons l’après-midi.'),
   '04-reservation-annulee': renderClientEmail('cancelled', one, ctx),
   '05-reservation-mise-a-jour': renderClientEmail('updated', confirmed, ctx),
   '06-message-recu': renderContactClientEmail(contact, ctx),
-  '07-studio-nouvelle-demande': renderStudioEmail('created', several, ctx, 'Nouvelle réservation EDO-R-7K2M9Q, Camille Durand'),
+  '07-studio-nouvelle-reservation': renderStudioEmail('created', several, ctx, 'Nouvelle réservation EDO-R-7K2M9Q, Camille Durand'),
   '08-studio-contact': renderContactStudioEmail(contact, ctx),
 };
 

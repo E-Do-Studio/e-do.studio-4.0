@@ -305,9 +305,10 @@ describe('demande simplifiée — de bout en bout', () => {
     const to = mailer.sent.map((m) => m.to).sort();
     expect(to).toEqual(['camille@marque.fr', 'contact@e-do.studio']);
     const client = mailer.sent.find((m) => m.to === 'camille@marque.fr');
-    // Gabarit « Demande reçue » ; les plateaux dans l’ordre des horaires.
-    expect(client?.subject).toMatch(/^Demande reçue\u202f: Cyclorama \+ Live, /);
-    expect(client?.html).toContain('Demande reçue');
+    // Avec une date, la réservation est faite : « C’est réservé » ; les
+    // plateaux dans l’ordre des horaires.
+    expect(client?.subject).toMatch(/^C’est réservé\u202f: Cyclorama \+ Live, /);
+    expect(client?.html).toContain('Vos créneaux sont confirmés.');
     expect(client?.html).toContain(reference);
 
     const starts = [...calendar.events.values()].map((e) => e.start?.dateTime?.slice(0, 16)).sort();
