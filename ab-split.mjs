@@ -22,6 +22,11 @@
 //   temporaires : un navigateur garde une 301 sans limite, et si le 4.0
 //   l'emporte, un ancien visiteur de la cohorte 5.0 bouclerait entre `/` et
 //   `/fr`.
+//
+// Bascule (`cutover`) : le test est fini, le 5.0 est le site. Tout le monde y
+// va, robots compris, sans cookie de cohorte (un cookie déjà posé est
+// effacé), et les 301 du Worker sortent telles quelles pour que Google
+// transfère les anciennes URLs. `?site=` n'a plus d'effet.
 
 import { createHash } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
@@ -67,12 +72,18 @@ export function bucket(ip, userAgent) {
  * `null` si le test est coupé (pas d'origine 5.0). Sinon un objet avec
  * `cohort(req)` et `proxy(req, res, cohort, onError)`.
  *
- * @param {{ origin?: string, share?: number, secret?: string }} options
+ * @param {{ origin?: string, share?: number, secret?: string, cutover?: boolean }} options
  *   `origin` : l'adresse du Worker 5.0. `share` : part de la cohorte 5.0, en
  *   pourcentage (50 par défaut). `secret` : partagé avec le Worker, qui ne
  *   croit l'IP transmise (`x-edo-client-ip`) qu'accompagnée de lui.
+ *   `cutover` : bascule, tout le trafic au 5.0 et 301 conservées.
  */
-export function createAbSplit({ origin, share = 50, secret = '' } = {}) {
+export function createAbSplit({
+  origin,
+  share = 50,
+  secret = '',
+  cutover = false,
+} = {}) {
   if (!origin) return null;
   const upstream = new URL(origin);
   const request = upstream.protocol === 'https:' ? httpsRequest : httpRequest;
@@ -86,6 +97,16 @@ export function createAbSplit({ origin, share = 50, secret = '' } = {}) {
    * quand le cookie est déjà là, et pour un robot, qu'on ne marque pas.
    */
   function cohort(req) {
+    if (cutover) {
+      const current = readCookie(req.headers.cookie, AB_COOKIE);
+      return {
+        site: 'v5',
+        setCookie:
+          current === null
+            ? null
+            : `${AB_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax; Secure`,
+      };
+    }
     const { searchParams } = new URL(req.url, 'http://localhost');
     // Recette : `?site=v5` ou `?site=v4` force et mémorise une cohorte.
     const forced = searchParams.get('site');
@@ -134,7 +155,7 @@ export function createAbSplit({ origin, share = 50, secret = '' } = {}) {
         const out = { ...incoming.headers };
         for (const name of HOP_BY_HOP) delete out[name];
         let status = incoming.statusCode ?? 502;
-        if (status === 301 || status === 308) {
+        if (!cutover && (status === 301 || status === 308)) {
           status = status === 301 ? 302 : 307;
           out['cache-control'] = 'no-store';
         }
@@ -146,7 +167,7 @@ export function createAbSplit({ origin, share = 50, secret = '' } = {}) {
         }
         if (setCookie)
           out['set-cookie'] = [...(out['set-cookie'] ?? []), setCookie];
-        out.vary = out.vary ? `${out.vary}, Cookie` : 'Cookie';
+        if (!cutover) out.vary = out.vary ? `${out.vary}, Cookie` : 'Cookie';
         res.writeHead(status, out);
         incoming.on('error', onError);
         incoming.pipe(res);
@@ -159,5 +180,11 @@ export function createAbSplit({ origin, share = 50, secret = '' } = {}) {
     req.pipe(outgoing);
   }
 
-  return { cohort, proxy, share: v5Share, origin: upstream.origin };
+  return {
+    cohort,
+    proxy,
+    share: cutover ? 100 : v5Share,
+    cutover,
+    origin: upstream.origin,
+  };
 }
