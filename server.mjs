@@ -15,6 +15,7 @@ import { extname, join, normalize } from 'node:path';
 import { Readable } from 'node:stream';
 
 import { createAbSplit } from './ab-split.mjs';
+import { crawlerName, isTrackedPath } from './crawlers.mjs';
 import handler from './dist/server/server.js';
 
 // Selon l'entrée serveur, Start exporte soit le handler directement (entrée
@@ -26,10 +27,12 @@ const fetchHandler =
 const PORT = Number(process.env.PORT) || 3000;
 
 // Test A/B 4.0 / 5.0 (ab-split.mjs). Coupé tant que AB_V5_ORIGIN est vide.
+// AB_CUTOVER=1 : bascule, tout le trafic va au 5.0, robots compris.
 const abSplit = createAbSplit({
   origin: process.env.AB_V5_ORIGIN?.trim(),
   share: process.env.AB_V5_SHARE ?? 50,
   secret: process.env.AB_PROXY_SECRET?.trim(),
+  cutover: process.env.AB_CUTOVER?.trim() === '1',
 });
 
 // Même jeton public que le bundle client (il y est déjà exposé) : le passer au
@@ -38,6 +41,33 @@ const abSplit = createAbSplit({
 const POSTHOG_TOKEN =
   process.env.POSTHOG_PROJECT_TOKEN || process.env.VITE_POSTHOG_PROJECT_TOKEN;
 const POSTHOG_HOST = process.env.POSTHOG_HOST || 'https://eu.i.posthog.com';
+
+// Un passage de robot (crawlers.mjs), envoyé une fois la réponse partie pour
+// ne rien retarder. Anonyme : pas d'IP, pas de profil de personne.
+function reportCrawlerHit(bot, req, res) {
+  if (!POSTHOG_TOKEN) return;
+  const { pathname } = new URL(req.url, 'http://localhost');
+  fetch(`${POSTHOG_HOST}/i/v0/e/`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(2000),
+    body: JSON.stringify({
+      api_key: POSTHOG_TOKEN,
+      event: 'crawler_hit',
+      distinct_id: `crawler:${bot}`,
+      properties: {
+        bot,
+        path: pathname,
+        status: res.statusCode,
+        site_version: abSplit?.cutover ? '5.0' : undefined,
+        $current_url: `https://e-do.studio${req.url}`,
+        $pathname: pathname,
+        $process_person_profile: false,
+        $lib: 'server.mjs',
+      },
+    }),
+  }).catch(() => {});
+}
 
 function reportServerError(event, url, error, extra = {}) {
   if (!POSTHOG_TOKEN) return;
@@ -141,6 +171,11 @@ const server = createServer(async (req, res) => {
       return;
     }
 
+    const bot = crawlerName(req.headers['user-agent']);
+    if (bot && isTrackedPath(req.url.split('?')[0])) {
+      res.on('finish', () => reportCrawlerHit(bot, req, res));
+    }
+
     // Avant tout le reste : les assets et les pages de la cohorte 5.0 viennent
     // du Worker, y compris ceux dont le chemin existe aussi ici (/assets/…).
     if (abSplit) {
@@ -234,7 +269,9 @@ server.listen(PORT, () => {
   console.log(`[server] SSR à l'écoute sur :${PORT}`);
   if (abSplit) {
     console.log(
-      `[server] test A/B actif : ${abSplit.share} % vers ${abSplit.origin}`,
+      abSplit.cutover
+        ? `[server] bascule : tout le trafic vers ${abSplit.origin}`
+        : `[server] test A/B actif : ${abSplit.share} % vers ${abSplit.origin}`,
     );
   }
 });
