@@ -447,7 +447,21 @@ export function createApp(deps: AppDeps): Hono<Env> {
     }),
   );
 
-  type Analytics = { distinct_id?: string; source?: string; funnel?: string | null };
+  type Analytics = {
+    distinct_id?: string;
+    session_id?: string;
+    source?: string;
+    funnel?: string | null;
+  };
+
+  // La session PostHog du visiteur rattache l'événement à sa visite (page
+  // d'entrée, canal, campagne). Un identifiant de session est un UUID : tout
+  // le reste (vide, sentinelle cookieless, valeur forgée) est ignoré.
+  const SESSION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const sessionOf = (analytics: Analytics) =>
+    typeof analytics.session_id === 'string' && SESSION_ID_RE.test(analytics.session_id)
+      ? { $session_id: analytics.session_id }
+      : {};
 
   // Une réservation du site, quel que soit le tunnel : plafonds (IP, adresse
   // e-mail, tout le site), suivi PostHog, écriture.
@@ -480,6 +494,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
         source: analytics.source ?? null,
         funnel: analytics.funnel ?? null,
         session_count: input.sessions.length,
+        ...sessionOf(analytics),
         ...props,
       });
     let result: Awaited<ReturnType<typeof createWebsiteBooking>>;
@@ -703,6 +718,9 @@ export function createApp(deps: AppDeps): Hono<Env> {
     );
     await lifecycle('booking_created', c, bundle.booking.id, {
       source: c.get('caller'),
+      // Même propriété que les réservations du site : le revenu se lit au
+      // même endroit, quelle que soit l'origine.
+      total: bundle.quote?.total ?? bundle.booking.total_estimate ?? null,
       notify_client: input.notifyClient,
       plateaux: input.sessions.map((s) => s.plateauKey),
       session_count: input.sessions.length,
