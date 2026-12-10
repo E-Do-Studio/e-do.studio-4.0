@@ -45,7 +45,8 @@ export function crawlerName(userAgent) {
 // Les pages et les fichiers que lisent les moteurs (robots.txt, sitemap,
 // llms.txt). Les scripts, styles, images et vidéos ne disent rien de plus et
 // multiplieraient les événements.
-const SKIPPED = /^\/(assets|fonts|img|images|video|og)\/|\.(js|css|map|png|jpe?g|webp|avif|gif|svg|ico|mp4|webm|woff2?)$/i;
+const SKIPPED =
+  /^\/(assets|fonts|img|images|video|og)\/|\.(js|css|map|png|jpe?g|webp|avif|gif|svg|ico|mp4|webm|woff2?)$/i;
 
 /** Faut-il compter ce chemin ? */
 export function isTrackedPath(pathname) {
