@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../src/db.ts';
 import { createApp } from '../src/http.ts';
@@ -203,6 +204,21 @@ describe('public', () => {
 
   it('pose les en-têtes de sécurité', async () => {
     const res = await call('/healthz');
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(res.headers.get('cross-origin-resource-policy')).toBe('same-origin');
+  });
+
+  it('sert les images des e-mails à toutes les origines', async () => {
+    const assets = createApp({
+      db,
+      apiKeys: new Map(),
+      allowedOrigins: [],
+      emailAssetsDir: fileURLToPath(new URL('../assets/email', import.meta.url)),
+    });
+    const res = await assets.request('/email/symbole-noir.png');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('image/png');
+    expect(res.headers.get('cross-origin-resource-policy')).toBe('cross-origin');
     expect(res.headers.get('x-content-type-options')).toBe('nosniff');
   });
 });

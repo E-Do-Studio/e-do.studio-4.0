@@ -354,7 +354,14 @@ export function createApp(deps: AppDeps): Hono<Env> {
   const originAllowed = (origin: string) =>
     deps.allowedOrigins.includes(origin) || (!!deps.allowLocalOrigins && isLocalOrigin(origin));
 
-  app.use('*', secureHeaders());
+  // Les images des e-mails s'affichent depuis une autre origine (Apple Mail,
+  // webmails) : avec la politique `same-origin` par défaut, WebKit les bloque.
+  // secureHeaders pose ses en-têtes après la route et écraserait la sienne.
+  const headers = secureHeaders();
+  const emailAssetHeaders = secureHeaders({ crossOriginResourcePolicy: 'cross-origin' });
+  app.use('*', (c, next) =>
+    c.req.path.startsWith('/email/') ? emailAssetHeaders(c, next) : headers(c, next),
+  );
 
   // Une ligne par requête (méthode, route, statut, durée, appelant), sans
   // corps ni en-tête : de quoi retrouver n'importe quel appel dans PostHog Logs.
@@ -417,7 +424,6 @@ export function createApp(deps: AppDeps): Hono<Env> {
     return c.body(body, 200, {
       'Content-Type': file.endsWith('.png') ? 'image/png' : 'image/jpeg',
       'Cache-Control': 'public, max-age=604800',
-      'Cross-Origin-Resource-Policy': 'cross-origin',
     });
   });
 

@@ -18,6 +18,7 @@ import {
   dailyOccupancyHoursFor,
   type SlotState,
 } from '../../../src/lib/booking-engine.ts';
+import { ARROW_FONT_FACE } from './email-arrows.ts';
 import type { Booking, BookingBundle, QuoteLine, Session } from './types.ts';
 
 // ─── Tokens ────────────────────────────────────────────────────────────────
@@ -312,6 +313,10 @@ body,.bg{background:#000000!important}
 .logo-sombre{display:block!important}
 }
 </style>
+<style>
+${ARROW_FONT_FACE}
+@media screen{body *{font-family:'E-Do Arrows',${FONT}!important}}
+</style>
 </head>
 <body class="bg" style="margin:0;padding:0;background:${C.fond}">
 <div style="display:none;max-height:0;overflow:hidden;mso-hide:all">${esc(opts.preheader)}${'&#8199;&#847;'.repeat(40)}</div>
@@ -329,8 +334,15 @@ ${footer(opts.mention)}
 
 // ─── Récapitulatif de réservation ───────────────────────────────────────────
 
-/** Ligne « Adresse » : bâtiment et parc, puis rue et ville. */
-const addressRow: Row = ['Adresse', `${esc(STUDIO.building)}<br>${esc(STUDIO.street)}`, { html: true }];
+/** Ligne « Adresse » d'un seul tenant, comme dans Figma : un retour forcé laissait « Hugo » seul. */
+const addressRow: Row = [
+  'Adresse',
+  esc(`${STUDIO.building}, ${STUDIO.street}`).replace(
+    /Saint-Ouen/,
+    '<span style="white-space:nowrap">Saint-Ouen</span>',
+  ),
+  { html: true },
+];
 
 /**
  * Une réservation avec date est faite dès sa création : le créneau est
