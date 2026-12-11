@@ -88,8 +88,8 @@ export function recomputeQuote(input: CreateBookingInput) {
 // Le site 5.0 allège le tunnel : un nom en un seul champ, un téléphone, une
 // société, un message ; plusieurs machines, une durée par machine, une seule
 // date sans heure d'arrivée, un technicien pour toute la demande et la
-// post-production en oui / non. Pas de SIREN, d'adresse de facturation ni de
-// CGV : le studio les recueille en confirmant.
+// post-production en oui / non. Un SIREN facultatif ; pas d'adresse de
+// facturation ni de CGV : le studio les recueille en confirmant.
 //
 // Elle est traduite ici dans l'entrée du tunnel complet, puis passe par le
 // même chemin (createWebsiteBooking) : même table, même devis recalculé, même
@@ -131,6 +131,8 @@ export interface SimpleBookingInput {
     email: string;
     phone: string;
     company: string;
+    /** Chiffres seuls, ou '' : facultatif. Absent d'un site plus ancien. */
+    siren?: string;
     message: string;
   };
   /** `arrivalHour` : heure pleine, requise avec une date, absente sans. */
@@ -164,7 +166,7 @@ export function fromSimpleBooking(input: SimpleBookingInput): CreateBookingInput
       email: input.contact.email,
       tel: input.contact.phone,
       societe: input.contact.company,
-      siren: '',
+      siren: input.contact.siren ?? '',
       adresseFacturation: '',
       marque: '',
       autresInfos: input.contact.message,

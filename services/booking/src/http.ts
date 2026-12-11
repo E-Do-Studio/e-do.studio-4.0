@@ -6,6 +6,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
+import { isValidSiren } from '../../../src/lib/booking-engine.ts';
 import { raiseAlert } from './alerts.ts';
 import {
   type Actor,
@@ -153,6 +154,13 @@ const simpleBookingSchema = z
       email: z.string().trim().max(254).regex(/^[^@\s]+@[^@\s]+\.[^@\s]+$/),
       phone: z.string().trim().regex(PHONE),
       company: z.string().trim().min(1).max(160),
+      // Facultatif ; s'il est donné, un SIREN ou SIRET valide, sans espaces.
+      siren: z
+        .string()
+        .max(40)
+        .transform((v) => v.replace(/[\s.]/g, ''))
+        .refine((v) => v === '' || isValidSiren(v), 'SIREN invalide')
+        .default(''),
       message: z.string().trim().max(4000).default(''),
     }),
     machines: z

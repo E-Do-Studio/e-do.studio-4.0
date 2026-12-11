@@ -132,6 +132,18 @@ describe('demande simplifiée — contrat HTTP', () => {
     ]);
   });
 
+  it('garde le SIREN facultatif, sans ses espaces', async () => {
+    const base = request();
+    const { reference } = await read(
+      await post({ ...base, contact: { ...base.contact, siren: '732 829 320' } }),
+    );
+    const [b] = await db.query<{ client_siren: string | null }>(
+      'SELECT client_siren FROM bookings WHERE reference = $1',
+      [reference],
+    );
+    expect(b.client_siren).toBe('732829320');
+  });
+
   it('sans date, une demande (EDO-, brouillon) qui ne retient aucun créneau', async () => {
     const undated = request({
       date: null,
@@ -172,6 +184,7 @@ describe('demande simplifiée — contrat HTTP', () => {
     ['sans téléphone', { phone: '' }],
     ['au téléphone illisible', { phone: 'appelez-moi' }],
     ['sans société', { company: '' }],
+    ['au SIREN invalide', { siren: '123456789' }],
     ["à l'e-mail invalide", { email: 'camille' }],
   ])('400 sur un contact %s', async (_label, over) => {
     const base = request();
